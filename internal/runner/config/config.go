@@ -4,7 +4,6 @@ package config
 
 import (
 	"fmt"
-	"log/slog"
 	"math"
 	"strings"
 	"time"
@@ -12,7 +11,6 @@ import (
 	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 	"github.com/mixaill76/n8n-sandlock-service/internal/daemon"
 	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
-	"github.com/mixaill76/n8n-sandlock-service/internal/logging"
 )
 
 const (
@@ -20,7 +18,6 @@ const (
 
 	defaultMaxFileBytes = 10 * 1024 * 1024 // 10 MB
 	defaultDataDir      = "/var/sandboxes"
-	defaultLogLevel     = slog.LevelInfo
 
 	defaultMaxInflightPerSandbox = 256
 	defaultMaxExecTimeout        = 15 * time.Minute
@@ -47,16 +44,6 @@ type Config struct {
 	// CapacityTotal is the largest number of sandboxes, running and stopped
 	// (0 means no limit). Parsed from SANDBOX_RUNNER_CAPACITY_TOTAL (default 1000).
 	CapacityTotal int32
-
-	// LogLevel controls the minimum log severity.
-	// Parsed from SANDBOX_RUNNER_LOG_LEVEL (default info).
-	LogLevel slog.Level
-
-	// MetricsEnabled controls whether the Prometheus /metrics endpoint is served.
-	// Parsed from SANDBOX_RUNNER_METRICS_ENABLED (default false). When true,
-	// /metrics is exposed on the public HTTP listener and bypasses X-Api-Key
-	// authentication; operators are expected to firewall the port.
-	MetricsEnabled bool
 
 	// MaxInflightPerSandbox caps one sandbox's requests in progress (0 = no
 	// cap). Parsed from SANDBOX_RUNNER_MAX_INFLIGHT_PER_SANDBOX.
@@ -105,18 +92,8 @@ func Load() (*Config, error) {
 		MaxTaskInputBytes:     codetask.DefaultMaxInputBytes,
 		DataDir:               defaultDataDir,
 		CapacityTotal:         defaultRunnerCapacityTotal,
-		LogLevel:              defaultLogLevel,
 		MaxInflightPerSandbox: defaultMaxInflightPerSandbox,
 		MaxExecTimeout:        defaultMaxExecTimeout,
-	}
-
-	// SANDBOX_RUNNER_LOG_LEVEL (optional)
-	if v := envvar.Get("SANDBOX_RUNNER_LOG_LEVEL"); v != "" {
-		lvl, err := logging.ParseLevel(v)
-		if err != nil {
-			return nil, fmt.Errorf("SANDBOX_RUNNER_LOG_LEVEL: %w", err)
-		}
-		cfg.LogLevel = lvl
 	}
 
 	if err := envvar.PositiveInt("SANDBOX_RUNNER_MAX_FILE_BYTES", &cfg.MaxFileBytes); err != nil {
@@ -130,10 +107,6 @@ func Load() (*Config, error) {
 	envvar.String("SANDBOX_RUNNER_DATA_DIR", &cfg.DataDir)
 
 	if err := loadCode(cfg); err != nil {
-		return nil, err
-	}
-
-	if err := envvar.Bool("SANDBOX_RUNNER_METRICS_ENABLED", &cfg.MetricsEnabled); err != nil {
 		return nil, err
 	}
 

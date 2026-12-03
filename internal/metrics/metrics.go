@@ -1,7 +1,7 @@
-// Package metrics provides the Prometheus instrumentation shared by the API
-// and runner binaries. Each binary builds its own recorder via NewAPIRecorder
-// or NewRunnerRecorder; passing enabled=false returns a recorder whose
-// observation methods are no-ops and whose Registry is nil.
+// Package metrics provides the Prometheus instrumentation of the API and of
+// the runner. The two recorders share one registry, so one /metrics serves
+// both. NewAPIRecorder(false) returns a recorder whose observation methods are
+// no-ops and whose Registry is nil.
 package metrics
 
 import (
@@ -30,9 +30,8 @@ const (
 	OpDelete        = "delete"
 	OpStop          = "stop"
 	OpEnsureRunning = "ensure_running"
-	// OpRecover is the wake of a sandbox whose guest died. Kept apart from
-	// ensure_running because it does different work — a cold boot instead of a
-	// snapshot restore — and mixing the two would hide both in one percentile.
+	// OpRecover is the wake of a sandbox whose daemon ended by itself. Kept
+	// apart from ensure_running, the wake after an idle stop.
 	OpRecover = "recover"
 )
 
@@ -89,7 +88,7 @@ func buildHTTPMetrics(reg *prometheus.Registry, role string) (*prometheus.Counte
 
 // buildLimitMetrics registers the counter of requests a concurrency limit
 // turned away. http_requests_total cannot tell which limit refused a 429: the
-// API passes the runner's per-sandbox 429 through unchanged.
+// API passes the per-sandbox 429 of the runner through unchanged.
 func buildLimitMetrics(reg *prometheus.Registry, role string) *prometheus.CounterVec {
 	limited := prometheus.NewCounterVec(
 		prometheus.CounterOpts{
@@ -117,7 +116,7 @@ func buildInflightGauge(reg *prometheus.Registry, role string) prometheus.Gauge 
 	return inflight
 }
 
-// APIRecorder owns the metric instruments emitted by the API binary.
+// APIRecorder owns the metric instruments of the API.
 //
 // A recorder built with NewAPIRecorder(false) is a no-op: every observation
 // method returns immediately and Registry() returns nil.
@@ -233,20 +232,14 @@ func (r *APIRecorder) SetActiveSandboxes(f func() float64) {
 	))
 }
 
-// containerOpBuckets sizes the runner's container-op latency histogram for the
-// observed range: container creation is slow (image pull, dind warm-up) and
-// can take tens of seconds in cold cases, so the upper bound runs to 120s. The
-// lower bound has to stay well under a second because Firecracker create and
-// wake are sub-second and would otherwise all land in the first bucket.
+// containerOpBuckets sizes the latency histogram of the runner operations. A
+// create copies the home template, so the upper bound is 120 s. A wake takes
+// less than a second, so the lower buckets are small.
 var containerOpBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 120}
 
-// lifecycleStepBuckets sizes the per-step histogram. Individual create/wake
-// steps run from a few milliseconds (jail setup) to a couple of seconds
-// (snapshot load on a cold page cache), far below the container-op range.
-var lifecycleStepBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5}
-
-// RunnerRecorder owns the metric instruments emitted by the runner binary.
+// RunnerRecorder owns the metric instruments of the runner.
 type RunnerRecorder struct {
+	// reg is the registry of the API recorder, or nil when metrics are off.
 	reg                 *prometheus.Registry
 	httpRequests        *prometheus.CounterVec
 	httpDuration        *prometheus.HistogramVec
@@ -254,24 +247,24 @@ type RunnerRecorder struct {
 	httpLimited         *prometheus.CounterVec
 	containerOps        *prometheus.CounterVec
 	containerOpDuration *prometheus.HistogramVec
-	lifecycleSteps      *prometheus.HistogramVec
-	guestDeaths         prometheus.Counter
-	recoveries          *prometheus.CounterVec
 }
 
-// NewRunnerRecorder builds the runner recorder. If enabled is false, the
-// returned recorder discards all observations and exposes a nil Registry.
-func NewRunnerRecorder(enabled bool) *RunnerRecorder {
-	if !enabled {
+// NewRunnerRecorder builds the runner recorder on the registry of api, so the
+// /metrics of the API serves the runner metrics too. If api is disabled, the
+// returned recorder discards all observations.
+func NewRunnerRecorder(api *APIRecorder) *RunnerRecorder {
+	reg := api.Registry()
+	if reg == nil {
 		return &RunnerRecorder{}
 	}
-	reg := newRegistry()
 	httpReq, httpDur := buildHTTPMetrics(reg, RoleRunner)
+	// The metric names say container: dashboards of the upstream service use
+	// these names.
 	containerOps := prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace:   Namespace,
 			Name:        "container_operations_total",
-			Help:        "Container lifecycle operations performed by the runner, labeled by operation and result.",
+			Help:        "Sandbox lifecycle operations performed by the runner, labeled by operation and result.",
 			ConstLabels: prometheus.Labels{"role": RoleRunner},
 		},
 		[]string{"operation", "result"},
@@ -280,40 +273,13 @@ func NewRunnerRecorder(enabled bool) *RunnerRecorder {
 		prometheus.HistogramOpts{
 			Namespace:   Namespace,
 			Name:        "container_operation_duration_seconds",
-			Help:        "Duration of runner container lifecycle operations in seconds, labeled by operation.",
+			Help:        "Duration of runner sandbox lifecycle operations in seconds, labeled by operation.",
 			Buckets:     containerOpBuckets,
 			ConstLabels: prometheus.Labels{"role": RoleRunner},
 		},
 		[]string{"operation"},
 	)
-	lifecycleSteps := prometheus.NewHistogramVec(
-		prometheus.HistogramOpts{
-			Namespace:   Namespace,
-			Name:        "lifecycle_step_duration_seconds",
-			Help:        "Duration of the individual steps of a sandbox create or wake, labeled by operation and step.",
-			Buckets:     lifecycleStepBuckets,
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-		[]string{"operation", "step"},
-	)
-	guestDeaths := prometheus.NewCounter(
-		prometheus.CounterOpts{
-			Namespace:   Namespace,
-			Name:        "guest_deaths_total",
-			Help:        "Sandbox guests that died without the runner stopping them.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-	)
-	recoveries := prometheus.NewCounterVec(
-		prometheus.CounterOpts{
-			Namespace:   Namespace,
-			Name:        "recoveries_total",
-			Help:        "Attempts to recover a sandbox whose guest died, labeled by result.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-		[]string{"result"},
-	)
-	reg.MustRegister(containerOps, containerOpDuration, lifecycleSteps, guestDeaths, recoveries)
+	reg.MustRegister(containerOps, containerOpDuration)
 	return &RunnerRecorder{
 		reg:                 reg,
 		httpRequests:        httpReq,
@@ -322,14 +288,8 @@ func NewRunnerRecorder(enabled bool) *RunnerRecorder {
 		httpLimited:         buildLimitMetrics(reg, RoleRunner),
 		containerOps:        containerOps,
 		containerOpDuration: containerOpDuration,
-		lifecycleSteps:      lifecycleSteps,
-		guestDeaths:         guestDeaths,
-		recoveries:          recoveries,
 	}
 }
-
-// Registry returns the underlying Prometheus registry, or nil if disabled.
-func (r *RunnerRecorder) Registry() *prometheus.Registry { return r.reg }
 
 // Enabled reports whether metrics observations are active.
 func (r *RunnerRecorder) Enabled() bool { return r.reg != nil }
@@ -369,8 +329,8 @@ func (r *RunnerRecorder) RequestsLimitedCount(limit string) float64 {
 	return testutil.ToFloat64(r.httpLimited.WithLabelValues(limit))
 }
 
-// ObserveContainerOp records the outcome and duration of a container
-// lifecycle operation.
+// ObserveContainerOp records the outcome and duration of a sandbox lifecycle
+// operation.
 func (r *RunnerRecorder) ObserveContainerOp(operation string, success bool, dur time.Duration) {
 	if r.reg == nil {
 		return
@@ -379,143 +339,13 @@ func (r *RunnerRecorder) ObserveContainerOp(operation string, success bool, dur 
 	r.containerOpDuration.WithLabelValues(operation).Observe(dur.Seconds())
 }
 
-// ObserveLifecycleStep records how long one step of a create or wake took.
-// Operation matches the container-op labels (OpCreate, OpEnsureRunning) so the
-// steps join the totals; step is a fixed name such as "load_snapshot".
-func (r *RunnerRecorder) ObserveLifecycleStep(operation, step string, dur time.Duration) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.lifecycleSteps.WithLabelValues(operation, step).Observe(dur.Seconds())
-}
-
-// ObserveGuestDeath records a sandbox guest that exited without the runner
-// stopping it. Unlabeled: a death has no outcome of its own, and a runner
-// process serves exactly one runtime, so which backend detected it is a property
-// of the scrape target rather than of the series.
-func (r *RunnerRecorder) ObserveGuestDeath() {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.guestDeaths.Inc()
-}
-
-// ObserveRecovery records an attempt to bring back a sandbox whose guest died.
-// Paired with guest deaths it answers the question a death count alone cannot:
-// whether the crashes clients hit are being recovered from.
-func (r *RunnerRecorder) ObserveRecovery(success bool) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.recoveries.WithLabelValues(resultLabel(success)).Inc()
-}
-
-// SetActiveContainers registers a scrape-time gauge that calls f to read the
-// current number of slot-blocking sandboxes on the runner.
-func (r *RunnerRecorder) SetActiveContainers(f func() float64) {
-	if r.reg == nil {
-		return
-	}
-	r.reg.MustRegister(prometheus.NewGaugeFunc(
-		prometheus.GaugeOpts{
-			Namespace:   Namespace,
-			Name:        "containers_active",
-			Help:        "Current number of slot-blocking sandboxes on the runner.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-		f,
-	))
-}
-
-// SetStoppedContainers registers a scrape-time gauge for managed stopped sandboxes.
-func (r *RunnerRecorder) SetStoppedContainers(f func() float64) {
-	if r.reg == nil {
-		return
-	}
-	r.reg.MustRegister(prometheus.NewGaugeFunc(
-		prometheus.GaugeOpts{
-			Namespace:   Namespace,
-			Name:        "containers_stopped",
-			Help:        "Current number of managed stopped sandboxes not occupying a concurrent slot.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-		f,
-	))
-}
-
-// SetUnwiredSlots registers a scrape-time gauge for Firecracker slots whose
-// network namespace is not built. Zero in steady state.
-func (r *RunnerRecorder) SetUnwiredSlots(f func() float64) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.reg.MustRegister(prometheus.NewGaugeFunc(
-		prometheus.GaugeOpts{
-			Namespace:   Namespace,
-			Name:        "slots_unwired",
-			Help:        "Current number of Firecracker slots whose network namespace is not built: nonzero while the wirer is building, or after a build failed.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-		f,
-	))
-}
-
-// SetHostMemoryBytes registers a gauge for the host's total memory, set once at startup.
-func (r *RunnerRecorder) SetHostMemoryBytes(v int64) {
-	r.setStartupGauge("host_memory_bytes", "Total memory of the host the runner is on, in bytes.", float64(v))
-}
-
-// SetDataVolumeBytes registers a gauge for the total size of the filesystem
-// holding the runner data dir, set once at startup.
-func (r *RunnerRecorder) SetDataVolumeBytes(v int64) {
-	r.setStartupGauge("data_volume_bytes", "Total size of the filesystem holding the runner data dir, in bytes.", float64(v))
-}
-
-// SetCapacityTotal registers a gauge for the runner's effective capacity, set once at startup.
-func (r *RunnerRecorder) SetCapacityTotal(v int32) {
-	r.setStartupGauge("capacity_total", "Sandboxes this runner admits: the effective capacity it reports to the API (0 is unlimited).", float64(v))
-}
-
-func (r *RunnerRecorder) setStartupGauge(name, help string, v float64) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.reg.MustRegister(prometheus.NewGaugeFunc(
-		prometheus.GaugeOpts{
-			Namespace:   Namespace,
-			Name:        name,
-			Help:        help,
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-		func() float64 { return v },
-	))
-}
-
-// ContainerOpCount returns the counter value for a runner container operation.
+// ContainerOpCount returns the counter value for a runner lifecycle operation.
 // Intended for tests in other packages.
 func (r *RunnerRecorder) ContainerOpCount(operation string, success bool) float64 {
 	if r.reg == nil {
 		return 0
 	}
 	return testutil.ToFloat64(r.containerOps.WithLabelValues(operation, resultLabel(success)))
-}
-
-// GuestDeathCount returns the counter value for guest deaths.
-// Intended for tests in other packages.
-func (r *RunnerRecorder) GuestDeathCount() float64 {
-	if r.reg == nil {
-		return 0
-	}
-	return testutil.ToFloat64(r.guestDeaths)
-}
-
-// RecoveryCount returns the counter value for recovery attempts with the given
-// result. Intended for tests in other packages.
-func (r *RunnerRecorder) RecoveryCount(success bool) float64 {
-	if r.reg == nil {
-		return 0
-	}
-	return testutil.ToFloat64(r.recoveries.WithLabelValues(resultLabel(success)))
 }
 
 func resultLabel(success bool) string {

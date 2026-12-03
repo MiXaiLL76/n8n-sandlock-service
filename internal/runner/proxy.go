@@ -53,7 +53,7 @@ func TaskProxyHandler(rt runnerruntime.Runtime, cfg *config.Config, rec *metrics
 }
 
 // deleteExecutionTimeout bounds an execution DELETE. The daemon answers one at
-// once when it is healthy; without a bound, a guest that starves its daemon
+// once when it is healthy; without a bound, a sandbox that starves its daemon
 // would let each DELETE hold its request slot for as long as the client waits.
 var deleteExecutionTimeout = 10 * time.Second
 
@@ -92,9 +92,9 @@ func proxyHandler(rt runnerruntime.Runtime, cfg *config.Config, rec *metrics.Run
 	proxy := &httputil.ReverseProxy{
 		Transport: runnerruntime.NoProxyTransport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			// The daemon runs in the guest and reads no request headers, so of the
-			// incoming ones it gets Content-Type alone: never the fleet X-Api-Key
-			// the API sends, nor anything else a caller set.
+			// The daemon runs in the sandbox and reads no request headers, so of
+			// the incoming ones it gets Content-Type alone: nothing else a
+			// caller set.
 			pr.Out.Header = http.Header{}
 			pr.Out.Trailer = nil
 			if ct := pr.In.Header.Get("Content-Type"); ct != "" {
@@ -180,7 +180,7 @@ func proxyHandler(rt runnerruntime.Runtime, cfg *config.Config, rec *metrics.Run
 }
 
 // logDaemonUnreachable records why a request the runtime considered proxyable
-// still failed to reach the guest daemon, since the 503 it turns into carries no
+// still failed to reach the daemon, since the 503 it turns into carries no
 // detail. It logs under the request's context so the line joins the runner's
 // request event on trace id, and with the sandbox id, which the runtime's own
 // diagnostics key on. A client that has already gone is not a daemon that could
@@ -210,11 +210,10 @@ func daemonRedirected(r *http.Request, resp *http.Response, component string) bo
 // wakes the sandbox if necessary. On error it writes an HTTP response and
 // returns ("", false).
 //
-// A non-nil notRunning is for a route that must not start a stopped sandbox. It answers the
-// request here rather than leaving the caller to check first and proxy after: the
-// lookup below is a docker ps and inspect, so a caller that decided on its own
-// lookup and then reached a handler that repeats it leaves a window a crash fits
-// inside — one wide enough to have failed in CI. One lookup, one decision.
+// A non-nil notRunning is for a route that must not start a stopped sandbox.
+// It answers the request here: a caller that checked first and proxied after
+// would leave a window between its lookup and this one, and a crash fits
+// inside it. One lookup, one decision.
 func resolveDaemonURL(w http.ResponseWriter, r *http.Request, rt runnerruntime.Runtime, rec *metrics.RunnerRecorder, notRunning func(http.ResponseWriter)) (string, bool) {
 	id := r.PathValue("id")
 	if !isValidID(id) {
@@ -231,9 +230,8 @@ func resolveDaemonURL(w http.ResponseWriter, r *http.Request, rt runnerruntime.R
 		wakeStart := time.Now()
 		wake, wakeErr := rt.EnsureSandboxRunning(r.Context(), id)
 		if rec != nil {
-			// Under the operation the wake actually was, so a cold boot's latency does
-			// not land in the wake percentiles and the totals agree with the per-step
-			// timings the runtime records under the same label.
+			// Under the operation the wake actually was, so the latency of a
+			// recovery does not land in the wake percentiles.
 			op := metrics.OpEnsureRunning
 			if wake.Recovered {
 				op = metrics.OpRecover
@@ -264,8 +262,6 @@ func resolveDaemonURL(w http.ResponseWriter, r *http.Request, rt runnerruntime.R
 			writeSandboxNotFound(w)
 		} else if errors.Is(err, runnerruntime.ErrSandboxNotRunning) {
 			writeError(w, http.StatusBadGateway, runnerruntime.ErrSandboxNotRunning.Error())
-		} else if errors.Is(err, runnerruntime.ErrSandboxNetworkUnavailable) {
-			writeError(w, http.StatusServiceUnavailable, "sandbox temporarily unavailable")
 		} else {
 			writeError(w, http.StatusInternalServerError, err.Error())
 		}

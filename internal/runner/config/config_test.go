@@ -1,7 +1,6 @@
 package config
 
 import (
-	"log/slog"
 	"testing"
 	"time"
 )
@@ -21,29 +20,6 @@ func TestLoadParsesDefaults(t *testing.T) {
 	}
 	if cfg.CapacityTotal != defaultRunnerCapacityTotal {
 		t.Errorf("expected CapacityTotal %d, got %d", defaultRunnerCapacityTotal, cfg.CapacityTotal)
-	}
-	if cfg.LogLevel != slog.LevelInfo {
-		t.Errorf("expected LogLevel info, got %v", cfg.LogLevel)
-	}
-}
-
-func TestLoadParsesLogLevel(t *testing.T) {
-	t.Setenv("SANDBOX_RUNNER_LOG_LEVEL", "debug")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load() failed: %v", err)
-	}
-	if cfg.LogLevel != slog.LevelDebug {
-		t.Errorf("expected LogLevel debug, got %v", cfg.LogLevel)
-	}
-}
-
-func TestLoadRejectsInvalidLogLevel(t *testing.T) {
-	t.Setenv("SANDBOX_RUNNER_LOG_LEVEL", "trace")
-
-	if _, err := Load(); err == nil {
-		t.Fatal("expected Load to reject invalid SANDBOX_RUNNER_LOG_LEVEL")
 	}
 }
 

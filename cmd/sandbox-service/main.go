@@ -87,8 +87,11 @@ func run(logLevel *slog.LevelVar) error {
 	}
 	removeUnknownSandboxes(ctx, runtime, sandboxStore)
 
+	// The runner metrics are in the registry of the API recorder.
+	recorder := metrics.NewAPIRecorder(cfg.MetricsEnabled)
+	runnerRecorder := metrics.NewRunnerRecorder(recorder)
+
 	// The runner is reached through an in-process listener, not a port.
-	runnerRecorder := metrics.NewRunnerRecorder(runnerConfig.MetricsEnabled)
 	runnerListener := inprocess.NewListener()
 	runnerServer := &http.Server{
 		Handler:           runner.NewRouter(runtime, runnerConfig, runnerRecorder),
@@ -104,7 +107,6 @@ func run(logLevel *slog.LevelVar) error {
 	}()
 	control := &runner.Control{Runtime: runtime, Config: runnerConfig, Metrics: runnerRecorder}
 
-	recorder := metrics.NewAPIRecorder(cfg.MetricsEnabled)
 	if recorder.Enabled() {
 		recorder.SetActiveSandboxes(func() float64 {
 			count, err := sandboxStore.Count(store.KindFilter(store.AllKinds()...))

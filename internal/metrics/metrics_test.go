@@ -40,22 +40,23 @@ func TestRecordersCountLimitedRequestsAndInflight(t *testing.T) {
 		t.Errorf("api tenant limited = %v, want 2", got)
 	}
 
-	runner := NewRunnerRecorder(true)
+	// The runner recorder is in the registry of the API recorder.
+	runner := NewRunnerRecorder(api)
 	runner.ObserveRequestLimited(LimitSandbox)
 	runner.AddHTTPInFlight(1)
 	if got := runner.RequestsLimitedCount(LimitSandbox); got != 1 {
 		t.Errorf("runner sandbox limited = %v, want 1", got)
 	}
 
-	for role, body := range map[string]string{"api": scrape(t, api.Registry()), "runner": scrape(t, runner.Registry())} {
-		for _, want := range []string{
-			"sandbox_http_requests_limited_total",
-			"sandbox_http_requests_in_flight",
-			`role="` + role + `"`,
-		} {
-			if !strings.Contains(body, want) {
-				t.Errorf("%s scrape body missing %q", role, want)
-			}
+	body := scrape(t, api.Registry())
+	for _, want := range []string{
+		`sandbox_http_requests_limited_total{limit="tenant",role="api"} 2`,
+		`sandbox_http_requests_limited_total{limit="sandbox",role="runner"} 1`,
+		`sandbox_http_requests_in_flight{role="api"} 1`,
+		`sandbox_http_requests_in_flight{role="runner"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("scrape body missing %q", want)
 		}
 	}
 }
@@ -109,7 +110,7 @@ func TestAPIRecorderScrapeIncludesExpectedFamilies(t *testing.T) {
 }
 
 func TestRunnerRecorderObservations(t *testing.T) {
-	r := NewRunnerRecorder(true)
+	r := NewRunnerRecorder(NewAPIRecorder(true))
 
 	r.ObserveContainerOp(OpCreate, true, 2*time.Second)
 	r.ObserveContainerOp(OpCreate, false, 500*time.Millisecond)
@@ -126,7 +127,7 @@ func TestRunnerRecorderObservations(t *testing.T) {
 		t.Errorf("container_operations_total{stop,success} = %v, want 1", got)
 	}
 
-	body := scrape(t, r.Registry())
+	body := scrape(t, r.reg)
 	for _, want := range []string{
 		"sandbox_container_operations_total",
 		"sandbox_container_operation_duration_seconds",
@@ -138,104 +139,15 @@ func TestRunnerRecorderObservations(t *testing.T) {
 	}
 }
 
-func TestRunnerRecorderLifecycleSteps(t *testing.T) {
-	r := NewRunnerRecorder(true)
-
-	r.ObserveLifecycleStep(OpCreate, "clone_rootfs", 30*time.Millisecond)
-	r.ObserveLifecycleStep(OpCreate, "load_snapshot", 120*time.Millisecond)
-	r.ObserveLifecycleStep(OpEnsureRunning, "load_snapshot", 90*time.Millisecond)
-
-	if got := testutil.CollectAndCount(r.lifecycleSteps); got != 3 {
-		t.Errorf("lifecycle_step_duration_seconds series = %d, want 3", got)
-	}
-
-	body := scrape(t, r.Registry())
-	for _, want := range []string{
-		"sandbox_lifecycle_step_duration_seconds",
-		`operation="create",role="runner",step="clone_rootfs"`,
-		`operation="ensure_running",role="runner",step="load_snapshot"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("scrape body missing %q", want)
-		}
-	}
-}
-
-func TestRunnerRecorderGuestDeaths(t *testing.T) {
-	r := NewRunnerRecorder(true)
-
-	r.ObserveGuestDeath()
-	r.ObserveGuestDeath()
-
-	if got := r.GuestDeathCount(); got != 2 {
-		t.Errorf("guest_deaths_total = %v, want 2", got)
-	}
-
-	body := scrape(t, r.Registry())
-	for _, want := range []string{
-		"sandbox_guest_deaths_total",
-		`role="runner"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("scrape body missing %q", want)
-		}
-	}
-}
-
 func TestRunnerRecorderDisabled(t *testing.T) {
-	r := NewRunnerRecorder(false)
+	r := NewRunnerRecorder(NewAPIRecorder(false))
 	if r.Enabled() {
 		t.Fatalf("expected disabled")
 	}
 	r.ObserveHTTP("/x", http.MethodGet, http.StatusOK, time.Millisecond)
 	r.ObserveContainerOp(OpCreate, true, time.Second)
-	r.ObserveLifecycleStep(OpCreate, "clone_rootfs", time.Millisecond)
-	r.ObserveGuestDeath()
 	r.ObserveRequestLimited(LimitSandbox)
-	r.SetActiveContainers(func() float64 { return 1 })
-	r.SetUnwiredSlots(func() float64 { return 1 })
 	r.AddHTTPInFlight(1)
-}
-
-func TestRunnerRecorderStoppedGaugeScrape(t *testing.T) {
-	r := NewRunnerRecorder(true)
-	r.SetActiveContainers(func() float64 { return 2 })
-	r.SetStoppedContainers(func() float64 { return 3 })
-	r.SetUnwiredSlots(func() float64 { return 4 })
-
-	body := scrape(t, r.Registry())
-	for _, want := range []string{
-		"sandbox_containers_active",
-		"sandbox_containers_stopped",
-		"sandbox_slots_unwired",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("scrape body missing %q", want)
-		}
-	}
-}
-
-func TestRunnerRecorderStartupGauges(t *testing.T) {
-	r := NewRunnerRecorder(true)
-	r.SetHostMemoryBytes(68719476736)
-	r.SetDataVolumeBytes(1073741824)
-	r.SetCapacityTotal(106)
-
-	body := scrape(t, r.Registry())
-	for _, want := range []string{
-		`sandbox_host_memory_bytes{role="runner"} 6.8719476736e+10`,
-		`sandbox_data_volume_bytes{role="runner"} 1.073741824e+09`,
-		`sandbox_capacity_total{role="runner"} 106`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("scrape body missing %q", want)
-		}
-	}
-
-	off := NewRunnerRecorder(false)
-	off.SetHostMemoryBytes(1)
-	off.SetDataVolumeBytes(1)
-	off.SetCapacityTotal(1)
 }
 
 func TestRouteFromPattern(t *testing.T) {

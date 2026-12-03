@@ -89,7 +89,7 @@ func TestRunnerCapsArchiveBody(t *testing.T) {
 	defer daemon.Close()
 
 	cfg := &config.Config{MaxFileBytes: 1024}
-	router := NewRouter(&fakeRuntime{daemonURL: daemon.URL}, cfg, metrics.NewRunnerRecorder(false))
+	router := NewRouter(&fakeRuntime{daemonURL: daemon.URL}, cfg, metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))
 
 	req := authedRequest(context.Background(), http.MethodPost,
 		"/sandboxes/550e8400-e29b-41d4-a716-446655440000/files/archive?path=/tmp", strings.Repeat("x", 2048))
@@ -104,10 +104,10 @@ func TestRunnerCapsArchiveBody(t *testing.T) {
 	}
 }
 
-func TestRunnerLivenessEndpointsDoNotCheckRuntime(t *testing.T) {
-	router := NewRouter(&fakeRuntime{readyErr: errors.New("runtime down")}, &config.Config{}, metrics.NewRunnerRecorder(false))
+func TestRunnerHealthzDoesNotCheckRuntime(t *testing.T) {
+	router := NewRouter(&fakeRuntime{readyErr: errors.New("runtime down")}, &config.Config{}, metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))
 
-	for _, path := range []string{"/healthz", "/livez"} {
+	for _, path := range []string{"/healthz"} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
 			rec := httptest.NewRecorder()
@@ -121,59 +121,25 @@ func TestRunnerLivenessEndpointsDoNotCheckRuntime(t *testing.T) {
 	}
 }
 
-func TestRunnerReadyzChecksRuntime(t *testing.T) {
-	router := NewRouter(&fakeRuntime{}, &config.Config{}, metrics.NewRunnerRecorder(false))
-	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
-	rec := httptest.NewRecorder()
-
-	router.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected readyz to return 200, got %d", rec.Code)
-	}
-}
-
-func TestRunnerReadyzFailsWhenRuntimeUnavailable(t *testing.T) {
-	router := NewRouter(&fakeRuntime{readyErr: errors.New("runtime down")}, &config.Config{}, metrics.NewRunnerRecorder(false))
-	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
-	rec := httptest.NewRecorder()
-
-	router.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected readyz to return 503, got %d", rec.Code)
-	}
-}
-
-func TestRunnerReadyzFailsWhenRuntimeNotReady(t *testing.T) {
-	router := NewRouter(&fakeRuntime{readyErr: errors.New("runtime not ready")}, &config.Config{}, metrics.NewRunnerRecorder(false))
-	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
-	rec := httptest.NewRecorder()
-
-	router.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected readyz to return 503 when runtime not ready, got %d", rec.Code)
-	}
-}
-
-func TestRunnerMetricsEndpointEnabledBypassesAuth(t *testing.T) {
+// The runner has no /metrics route. Its request metrics are in the registry
+// of the API recorder.
+func TestRunnerRequestMetricsAreInTheAPIRegistry(t *testing.T) {
 	cfg := &config.Config{}
-	router := NewRouter(&fakeRuntime{}, cfg, metrics.NewRunnerRecorder(true))
+	apiRecorder := metrics.NewAPIRecorder(true)
+	router := NewRouter(&fakeRuntime{}, cfg, metrics.NewRunnerRecorder(apiRecorder))
 
-	// Warm-up: a request the mux can dispatch so HTTPMiddleware records a series.
-	// Scrapes only emit families that have at least one observed series.
-	// /healthz is allowlisted from auth, so no API key needed.
+	// A request the mux can dispatch, so HTTPMiddleware records a series.
 	warm := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	router.ServeHTTP(httptest.NewRecorder(), warm)
 
-	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d (body: %s)", rec.Code, http.StatusOK, rec.Body.String())
+	notFound := httptest.NewRecorder()
+	router.ServeHTTP(notFound, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if notFound.Code != http.StatusNotFound {
+		t.Fatalf("GET /metrics on the runner: status = %d, want %d", notFound.Code, http.StatusNotFound)
 	}
+
+	rec := httptest.NewRecorder()
+	metrics.Handler(apiRecorder.Registry()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := rec.Body.String()
 	for _, want := range []string{
 		"sandbox_http_requests_total",
@@ -186,13 +152,14 @@ func TestRunnerMetricsEndpointEnabledBypassesAuth(t *testing.T) {
 	}
 }
 
-// A public path with another method is refused before auth and metrics run, so
-// the caller-chosen method never becomes a series.
+// A public path with another method is refused before metrics run, so the
+// caller-chosen method never becomes a series.
 func TestRunnerRejectsOtherMethodsOnPublicPaths(t *testing.T) {
 	cfg := &config.Config{}
-	router := NewRouter(&fakeRuntime{}, cfg, metrics.NewRunnerRecorder(true))
+	apiRecorder := metrics.NewAPIRecorder(true)
+	router := NewRouter(&fakeRuntime{}, cfg, metrics.NewRunnerRecorder(apiRecorder))
 
-	for _, path := range []string{"/healthz", "/livez", "/readyz", "/metrics"} {
+	for _, path := range []string{"/healthz"} {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest("FOO", path, nil))
 		if rec.Code != http.StatusMethodNotAllowed {
@@ -202,7 +169,7 @@ func TestRunnerRejectsOtherMethodsOnPublicPaths(t *testing.T) {
 
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metrics.Handler(apiRecorder.Registry()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := rec.Body.String()
 	if !strings.Contains(body, `route="/healthz"`) {
 		t.Errorf("metrics body missing the GET /healthz series:\n%s", body)
@@ -211,19 +178,5 @@ func TestRunnerRejectsOtherMethodsOnPublicPaths(t *testing.T) {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("metrics body contains %q", unwanted)
 		}
-	}
-}
-
-func TestRunnerMetricsEndpointDisabledReturns404(t *testing.T) {
-	cfg := &config.Config{}
-	router := NewRouter(&fakeRuntime{}, cfg, metrics.NewRunnerRecorder(false))
-
-	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
-	req.Header.Set("X-Api-Key", "k")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 	}
 }

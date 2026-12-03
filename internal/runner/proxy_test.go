@@ -70,7 +70,7 @@ func TestProxyHandlersRefuseARecoveryThenServeTheRetry(t *testing.T) {
 				daemonErr: runnerruntime.ErrSandboxNotRunning,
 				recovered: true,
 			}
-			handler := newHandler(rt, proxyTestConfig(), metrics.NewRunnerRecorder(false))
+			handler := newHandler(rt, proxyTestConfig(), metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))
 
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, proxyTestRequest())
@@ -134,7 +134,7 @@ func TestProxyHandlersDoNotRefuseAnOrdinaryWake(t *testing.T) {
 				daemonErr: runnerruntime.ErrSandboxNotRunning,
 			}
 			rec := httptest.NewRecorder()
-			newHandler(rt, proxyTestConfig(), metrics.NewRunnerRecorder(false)).ServeHTTP(rec, proxyTestRequest())
+			newHandler(rt, proxyTestConfig(), metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false))).ServeHTTP(rec, proxyTestRequest())
 
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
@@ -226,7 +226,7 @@ func TestDeleteExecutionDoesNotWakeOrSpendTheRestartReport(t *testing.T) {
 
 			base := &fakeRuntime{daemonURL: daemon.URL, recovered: true}
 			rt := &crashingRuntime{fakeRuntime: base, dieOnLook: dieOnLook}
-			cfg, rec := proxyTestConfig(), metrics.NewRunnerRecorder(false)
+			cfg, rec := proxyTestConfig(), metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false))
 
 			del := httptest.NewRecorder()
 			DeleteExecutionHandler(rt, cfg, rec).ServeHTTP(del, deleteExecutionRequest())
@@ -268,7 +268,7 @@ func TestDeleteExecutionIsProxiedWhenTheSandboxIsRunning(t *testing.T) {
 
 	rt := &fakeRuntime{daemonURL: daemon.URL}
 	rec := httptest.NewRecorder()
-	DeleteExecutionHandler(rt, proxyTestConfig(), metrics.NewRunnerRecorder(false)).ServeHTTP(rec, deleteExecutionRequest())
+	DeleteExecutionHandler(rt, proxyTestConfig(), metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false))).ServeHTTP(rec, deleteExecutionRequest())
 
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204: %s", rec.Code, rec.Body.String())
@@ -287,7 +287,7 @@ func TestDeleteTaskIsProxiedToTheDaemon(t *testing.T) {
 	defer daemon.Close()
 
 	cfg := &config.Config{}
-	router := NewRouter(&fakeRuntime{daemonURL: daemon.URL}, cfg, metrics.NewRunnerRecorder(false))
+	router := NewRouter(&fakeRuntime{daemonURL: daemon.URL}, cfg, metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))
 	req := authedRequest(t.Context(), http.MethodDelete, "/sandboxes/"+proxyTestSandboxID+"/tasks/t_1", "")
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, req)
@@ -304,7 +304,7 @@ func TestDeleteTaskIsProxiedToTheDaemon(t *testing.T) {
 func TestDeleteTaskDoesNotWakeTheSandbox(t *testing.T) {
 	rt := &fakeRuntime{daemonErr: runnerruntime.ErrSandboxNotRunning}
 	cfg := &config.Config{}
-	router := NewRouter(rt, cfg, metrics.NewRunnerRecorder(false))
+	router := NewRouter(rt, cfg, metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))
 	req := authedRequest(t.Context(), http.MethodDelete, "/sandboxes/"+proxyTestSandboxID+"/tasks/t_1", "")
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, req)
@@ -345,7 +345,7 @@ func TestProxyHandlersRefuseDaemonRedirects(t *testing.T) {
 				defer daemon.Close()
 
 				rec := httptest.NewRecorder()
-				tc.handler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(false)).ServeHTTP(rec, tc.request())
+				tc.handler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false))).ServeHTTP(rec, tc.request())
 
 				if rec.Code != http.StatusBadGateway {
 					t.Fatalf("status = %d, want 502: %s", rec.Code, rec.Body.String())
@@ -387,7 +387,7 @@ func TestProxyHandlersStripDaemonSignalHeaders(t *testing.T) {
 	for name, tc := range proxyCases() {
 		t.Run(name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			tc.handler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(false)).ServeHTTP(rec, tc.request())
+			tc.handler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false))).ServeHTTP(rec, tc.request())
 
 			if rec.Code != http.StatusNotFound || rec.Body.String() != body {
 				t.Fatalf("got %d %q, want the daemon's 404 %q", rec.Code, rec.Body.String(), body)
@@ -425,7 +425,7 @@ func TestProxyHandlersForwardOnlyContentTypeToDaemon(t *testing.T) {
 			// Trailers only travel on a chunked body.
 			req.ContentLength = -1
 			req.Trailer = http.Header{"X-Injected-Trailer": nil}
-			tc.handler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(false)).ServeHTTP(httptest.NewRecorder(), req)
+			tc.handler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false))).ServeHTTP(httptest.NewRecorder(), req)
 
 			if got == nil {
 				t.Fatal("request never reached the daemon")
@@ -475,7 +475,7 @@ func TestProxyHandlersDoNotUseTheDefaultTransport(t *testing.T) {
 			defer daemon.Close()
 
 			rec := httptest.NewRecorder()
-			tc.handler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(false)).ServeHTTP(rec, tc.request())
+			tc.handler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false))).ServeHTTP(rec, tc.request())
 
 			if got := daemonHits.Load(); got != 1 {
 				t.Fatalf("daemon hits = %d, want 1", got)

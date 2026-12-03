@@ -34,7 +34,7 @@ func TestRunnerProxiesTaskToDaemon(t *testing.T) {
 	defer daemon.Close()
 
 	cfg := &config.Config{MaxTaskInputBytes: 1024}
-	router := NewRouter(&fakeRuntime{daemonURL: daemon.URL}, cfg, metrics.NewRunnerRecorder(false))
+	router := NewRouter(&fakeRuntime{daemonURL: daemon.URL}, cfg, metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))
 
 	req := authedRequest(context.Background(), http.MethodPost, "/sandboxes/"+proxyTestSandboxID+"/tasks", "parts")
 	req.Header.Set("Content-Type", taskTestContentType)
@@ -75,7 +75,7 @@ func TestRunnerCapsTaskBody(t *testing.T) {
 		defer daemon.Close()
 
 		cfg := &config.Config{MaxFileBytes: 1 << 20, MaxTaskInputBytes: 1024}
-		router := NewRouter(&fakeRuntime{daemonURL: daemon.URL}, cfg, metrics.NewRunnerRecorder(false))
+		router := NewRouter(&fakeRuntime{daemonURL: daemon.URL}, cfg, metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))
 
 		req := authedRequest(context.Background(), http.MethodPost, "/sandboxes/"+proxyTestSandboxID+"/tasks", strings.Repeat("x", int(tc.size)))
 		req.Header.Set("Content-Type", taskTestContentType)
@@ -120,7 +120,7 @@ func TestRunnerStreamsTaskBothWays(t *testing.T) {
 	defer daemon.Close()
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /sandboxes/{id}/tasks", TaskProxyHandler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(false)))
+	mux.HandleFunc("POST /sandboxes/{id}/tasks", TaskProxyHandler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false))))
 	runner := httptest.NewServer(mux)
 	defer runner.Close()
 
@@ -172,7 +172,7 @@ func TestRunnerRelaysEarlyTaskRejection(t *testing.T) {
 	defer daemon.Close()
 
 	handlerDone := make(chan struct{})
-	task := TaskProxyHandler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(false))
+	task := TaskProxyHandler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /sandboxes/{id}/tasks", func(w http.ResponseWriter, r *http.Request) {
 		defer close(handlerDone)

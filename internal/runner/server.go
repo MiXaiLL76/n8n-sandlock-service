@@ -3,10 +3,8 @@
 package runner
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
-	"time"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/limits"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
@@ -16,38 +14,18 @@ import (
 )
 
 // publicPaths skip the access log.
-var publicPaths = probes.New("/healthz", "/livez", "/readyz", "/metrics")
+var publicPaths = probes.New("/healthz")
 
 // NewRouter creates the HTTP handler for sandbox operations. If rec is
-// enabled, its /metrics handler is mounted and HTTPMiddleware wraps the chain.
+// enabled, HTTPMiddleware wraps the chain.
 func NewRouter(rt runnerruntime.Runtime, cfg *config.Config, rec *metrics.RunnerRecorder) http.Handler {
 	mux := http.NewServeMux()
 
-	livenessHandler := func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
-	}
-
-	mux.HandleFunc("GET /healthz", livenessHandler)
-	mux.HandleFunc("GET /livez", livenessHandler)
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-
-		if err := rt.Ready(ctx); err != nil {
-			writeError(w, http.StatusServiceUnavailable, err.Error())
-			return
-		}
-
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
-
-	if rec.Enabled() {
-		mux.Handle("GET /metrics", metrics.Handler(rec.Registry()))
-	}
 
 	mux.HandleFunc("GET /sandboxes/{id}", GetSandbox(rt))
 

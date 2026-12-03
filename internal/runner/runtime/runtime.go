@@ -1,5 +1,5 @@
-// Package runtime defines the Runtime contract a sandbox backend implements and
-// the types shared by the Docker and Firecracker implementations.
+// Package runtime defines the Runtime contract that a sandbox backend
+// implements, and the types that the runner shares with it.
 package runtime
 
 import (
@@ -10,22 +10,17 @@ import (
 )
 
 // CreateBudget is how long a runtime may spend on CreateSandbox. It is part of
-// the contract because the API derives its create RPC deadline from it: giving
-// up earlier than the runtime would leave a sandbox that finishes creating with
-// no store row. Firecracker enforces it itself, detached from the caller;
-// Docker inherits the caller's deadline.
+// the contract because the API derives the deadline of its create from it:
+// giving up earlier than the runtime would leave a sandbox that finishes
+// creating with no store row.
 const CreateBudget = 3 * time.Minute
 
 // TransitionBudget is how long a runtime may spend on stop, wake, or delete.
-// The idle sweeper derives its RPC deadline from it.
+// The idle sweeper derives the deadline of its calls from it.
 const TransitionBudget = 2 * time.Minute
 
 // ErrSandboxNotFound is returned when a sandbox ID is not found.
 var ErrSandboxNotFound = errors.New("sandbox not found")
-
-// ErrSandboxNetworkUnavailable is returned when a sandbox exists but has no
-// reachable network attachment yet.
-var ErrSandboxNetworkUnavailable = errors.New("sandbox network unavailable")
 
 // ErrSandboxNotRunning is returned when a sandbox exists but is not running.
 var ErrSandboxNotRunning = errors.New("sandbox not running")
@@ -47,10 +42,10 @@ var ErrRuntimeNotReady = errors.New("runtime not ready")
 type Egress string
 
 const (
-	// EgressPublic allows the public internet; the private ranges in netpolicy stay
-	// blocked. Default when field is omitted or empty.
+	// EgressPublic allows the public internet; the ranges that the runtime
+	// denies stay blocked. Default when field is omitted or empty.
 	EgressPublic Egress = "public"
-	// EgressNone lets no guest-initiated connection leave the sandbox, DNS included.
+	// EgressNone lets no connection leave the sandbox, DNS included.
 	EgressNone Egress = "none"
 )
 
@@ -103,7 +98,6 @@ func (o *CreateOptions) BlockEgress() bool {
 type SandboxInfo struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	IP   string `json:"ip"`
 }
 
 // WakeResult reports how a sandbox came back.
@@ -122,15 +116,14 @@ type WakeResult struct {
 	Recovered bool
 }
 
-// Capacity reports concurrent slot usage and optionally how many managed
-// sandboxes are stopped (not slot-blocking).
+// Capacity reports how many sandboxes the runtime holds and can hold.
 type Capacity struct {
-	Used    int32 // slot-blocking sandboxes (Firecracker: running microVMs; Docker: all managed containers, stopped included)
+	Used    int32 // sandboxes that take a slot
 	Total   int32
-	Stopped int32 // managed but not slot-blocking (Firecracker stopped snapshots)
+	Stopped int32 // stopped sandboxes
 }
 
-// Runtime is the sandbox backend contract used by the shared runner process.
+// Runtime is the sandbox backend contract used by the runner.
 type Runtime interface {
 	Prepare(ctx context.Context)
 	Ready(ctx context.Context) error

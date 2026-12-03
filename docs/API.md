@@ -116,7 +116,7 @@ curl http://localhost:8080/healthz
 
 ### GET /metrics
 
-Prometheus exposition of the API's metrics. Only mounted when `SANDBOX_API_METRICS_ENABLED=true`; bypasses `X-Api-Key` so a scraper can reach it. Firewall the listener or front it with a private LB.
+Prometheus exposition of the metrics of the service: the API (`role="api"`) and the runner in the same process (`role="runner"`). Only mounted when `SANDBOX_API_METRICS_ENABLED=true`; bypasses `X-Api-Key` so a scraper can reach it. Firewall the listener or front it with a private LB.
 
 Served on the port that serves this API unless `SANDBOX_API_METRICS_LISTEN_ADDR` names another one, in which case a dedicated listener serves it and this path is a `404` here. See [configuration.md](configuration.md#metrics).
 
@@ -126,6 +126,9 @@ Metric families include:
 - `sandbox_http_request_duration_seconds{role,route,method}` — request latency histogram.
 - `sandbox_sandbox_operations_total{role="api",operation,result}` — sandbox lifecycle ops (`create`, `delete`).
 - `sandbox_sandboxes_active{role="api"}` — current sandbox count from the store.
+- `sandbox_http_requests_limited_total{role,limit}` — requests refused with `429`, by the limit that refused them (`tenant`, `sandbox`).
+- `sandbox_http_requests_in_flight{role}` — requests in progress.
+- `sandbox_container_operations_total{role="runner",operation,result}` and `sandbox_container_operation_duration_seconds{role="runner",operation}` — sandbox lifecycle operations of the runner (`create`, `stop`, `delete`, `ensure_running`, `recover`).
 - `go_*` and `process_*` — Go runtime and process collectors.
 
 **Response:** `200 OK` with `Content-Type: text/plain; version=0.0.4`.

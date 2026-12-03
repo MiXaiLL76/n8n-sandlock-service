@@ -16,7 +16,7 @@ import (
 const controlTestSandboxID = "11111111-1111-4111-8111-111111111111"
 
 func newTestControl(runtime runnerruntime.Runtime, cfg *config.Config) *Control {
-	return &Control{Runtime: runtime, Config: cfg, Metrics: metrics.NewRunnerRecorder(true)}
+	return &Control{Runtime: runtime, Config: cfg, Metrics: metrics.NewRunnerRecorder(metrics.NewAPIRecorder(true))}
 }
 
 type stopWakeRuntime struct {

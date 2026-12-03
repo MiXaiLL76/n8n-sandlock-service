@@ -303,7 +303,7 @@ func (r *Runtime) discard(failed *sandbox) {
 func sandboxInfo(sandboxID string) *runnerruntime.SandboxInfo {
 	// A sandbox has no address of its own. The loopback address tells callers
 	// that the daemon is on this host.
-	return &runnerruntime.SandboxInfo{ID: sandboxID, Name: sandboxName(sandboxID), IP: "127.0.0.1"}
+	return &runnerruntime.SandboxInfo{ID: sandboxID, Name: sandboxName(sandboxID)}
 }
 
 func sandboxName(sandboxID string) string {

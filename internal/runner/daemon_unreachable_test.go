@@ -35,7 +35,7 @@ func TestProxyHandlersLogWhyTheDaemonWasUnreachable(t *testing.T) {
 			slog.SetDefault(slog.New(obs.TraceHandler(slog.NewJSONHandler(&buf, nil))))
 			t.Cleanup(func() { slog.SetDefault(previous) })
 
-			handler := newHandler(&fakeRuntime{daemonURL: daemonURL}, proxyTestConfig(), metrics.NewRunnerRecorder(false))
+			handler := newHandler(&fakeRuntime{daemonURL: daemonURL}, proxyTestConfig(), metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))
 			traceparent := obs.NewTraceparent()
 			req := proxyTestRequest()
 			req = req.WithContext(obs.WithTraceparent(req.Context(), traceparent))

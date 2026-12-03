@@ -69,7 +69,7 @@ func newLimitTestRunner(t *testing.T, tune func(*config.Config)) *limitTestRunne
 	d := newBlockingDaemon(t)
 	cfg := &config.Config{MaxFileBytes: 1 << 20}
 	tune(cfg)
-	rec := metrics.NewRunnerRecorder(true)
+	rec := metrics.NewRunnerRecorder(metrics.NewAPIRecorder(true))
 	return &limitTestRunner{router: NewRouter(&fakeRuntime{daemonURL: d.URL}, cfg, rec), daemon: d, rec: rec}
 }
 
@@ -189,7 +189,7 @@ func TestDeleteExecutionGivesUpOnAStalledDaemon(t *testing.T) {
 	}))
 	t.Cleanup(daemon.Close)
 	t.Cleanup(func() { close(release) })
-	handler := DeleteExecutionHandler(&fakeRuntime{daemonURL: daemon.URL}, &config.Config{}, metrics.NewRunnerRecorder(false))
+	handler := DeleteExecutionHandler(&fakeRuntime{daemonURL: daemon.URL}, &config.Config{}, metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))
 	req := httptest.NewRequest(http.MethodDelete, "/sandboxes/"+proxyTestSandboxID+"/executions/exec-1", nil)
 	req.SetPathValue("id", proxyTestSandboxID)
 
@@ -229,7 +229,7 @@ func TestSandboxLimitRefusesBeforeTheHandlerRuns(t *testing.T) {
 		t.Fatal("setup: could not take the only slot")
 	}
 	var calls atomic.Int32
-	handler := sandboxLimit(l, metrics.NewRunnerRecorder(false))(func(http.ResponseWriter, *http.Request) {
+	handler := sandboxLimit(l, metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))(func(http.ResponseWriter, *http.Request) {
 		calls.Add(1)
 	})
 
@@ -249,7 +249,7 @@ func TestSandboxLimitRefusesBeforeTheHandlerRuns(t *testing.T) {
 // refused for it never wakes a stopped sandbox.
 func TestExecProxyRejectsTimeoutAboveMaxWithoutWaking(t *testing.T) {
 	rt := &fakeRuntime{daemonErr: runnerruntime.ErrSandboxNotRunning}
-	handler := ExecProxyHandler(rt, &config.Config{MaxExecTimeout: time.Hour}, metrics.NewRunnerRecorder(false))
+	handler := ExecProxyHandler(rt, &config.Config{MaxExecTimeout: time.Hour}, metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))
 
 	req := httptest.NewRequest(http.MethodPost, "/sandboxes/"+proxyTestSandboxID+"/executions",
 		strings.NewReader(`{"command":"sleep 1","timeout_ms":3600001}`))
@@ -275,7 +275,7 @@ func TestExecProxyAcceptsTimeoutAtMax(t *testing.T) {
 		_, _ = w.Write([]byte(startedEvent("exec-1") + "\n" + exitEvent(1) + "\n"))
 	}))
 	defer daemon.Close()
-	handler := ExecProxyHandler(&fakeRuntime{daemonURL: daemon.URL}, &config.Config{MaxExecTimeout: time.Hour}, metrics.NewRunnerRecorder(false))
+	handler := ExecProxyHandler(&fakeRuntime{daemonURL: daemon.URL}, &config.Config{MaxExecTimeout: time.Hour}, metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false)))
 
 	req := httptest.NewRequest(http.MethodPost, "/sandboxes/"+proxyTestSandboxID+"/executions",
 		strings.NewReader(`{"command":"true","timeout_ms":3600000}`))

@@ -16,7 +16,6 @@ type ContainerResponse struct {
 	Status       string `json:"status"`
 	CreatedAt    int64  `json:"created_at"`
 	LastActiveAt int64  `json:"last_active_at"`
-	IP           string `json:"ip,omitempty"`
 }
 
 // GetSandbox handles GET /sandboxes/{id}
