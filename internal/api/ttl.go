@@ -156,6 +156,9 @@ func sweepConcurrently(ctx context.Context, s sweeperStore, cfg *config.APIConfi
 		if ctx.Err() != nil {
 			break
 		}
+		if rec == nil {
+			continue
+		}
 		group.Go(func() error {
 			var acted bool
 			var actErr error

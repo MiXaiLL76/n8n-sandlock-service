@@ -19,11 +19,12 @@ import (
 type RouterOption func(*routerOptions)
 
 type routerOptions struct {
-	// runnerTransport is nil for the default transport.
 	runnerTransport http.RoundTripper
 }
 
 // WithRunnerTransport makes the router reach the runner through transport.
+// The router needs it: the default transport would use a proxy from the
+// environment and look up the runner in DNS.
 func WithRunnerTransport(transport http.RoundTripper) RouterOption {
 	return func(options *routerOptions) { options.runnerTransport = transport }
 }
@@ -45,6 +46,9 @@ func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, control Sandb
 		return nil, errors.New("api: a sandbox control is required")
 	}
 	runnerTransport := options.runnerTransport
+	if runnerTransport == nil {
+		return nil, errors.New("api: a runner transport is required")
+	}
 	quota := newTenantQuota(countTenantSandboxes(s))
 	sandboxProxy := sandboxProxyHandler(s, cfg, runnerTransport, activity)
 	keyCache := newAPIKeyCache(cfg.APIKeyCacheTTL)

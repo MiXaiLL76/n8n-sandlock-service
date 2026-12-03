@@ -362,3 +362,21 @@ func cutLast(text, separator string) (before, after string, found bool) {
 	}
 	return text[:index], text[index+len(separator):], true
 }
+
+// Without a transport the proxy would use the default one, which takes a
+// proxy from the environment and looks up the runner in DNS.
+func TestGatewayRouterNeedsARunnerTransport(t *testing.T) {
+	s, err := store.New(":memory:")
+	if err != nil {
+		t.Fatalf("create store: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	cfg := &config.APIConfig{APIKeys: map[string]struct{}{"admin-key": {}}}
+	if _, err := NewGatewayRouter(s, cfg, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil)); err == nil {
+		t.Fatal("NewGatewayRouter() accepted a router with no runner transport")
+	}
+	if _, err := NewGatewayRouter(s, cfg, nil, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t))); err == nil {
+		t.Fatal("NewGatewayRouter() accepted a router with no sandbox control")
+	}
+}
