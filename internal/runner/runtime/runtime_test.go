@@ -38,8 +38,6 @@ func FuzzParseCreateOptions(fuzz *testing.F) {
 	fuzz.Add(`{"egress":"none"}`)
 	fuzz.Add(`{"egress":"allow-all"}`)
 	fuzz.Add(`{"egress":`)
-	fuzz.Add(`{"volumes":[]}`)
-	fuzz.Add(`{"volumes":[` + testVolumeJSON + `]}`)
 	fuzz.Fuzz(func(t *testing.T, input string) {
 		opts, err := ParseCreateOptions(input)
 		if err != nil {

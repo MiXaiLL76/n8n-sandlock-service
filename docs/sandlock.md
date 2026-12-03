@@ -145,7 +145,7 @@ The data dir must be short enough for a Unix socket path: `<data>/sandboxes/<id>
 
 | Feature | Behaviour |
 | --- | --- |
-| Volumes on create, shared volumes | A create that names volumes is refused. |
+| Volumes on create, shared volumes | Removed. A create that names `volumes` gets `400`. Use `/shared`. |
 | Code sandboxes (`/code/sandboxes`) | Leave `SANDBOX_API_CODE_SANDBOXES_ENABLED` unset. |
 | Disk quota | None. |
 | Root in the sandbox | None, as upstream. |

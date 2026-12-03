@@ -78,7 +78,6 @@ func NewSQLite(dbPath string, useWal bool) (*SQLiteStore, error) {
 		{sql: sqliteAddIdleTimeoutMsCol, name: "idle_timeout_ms"},
 		{sql: sqliteAddMaxAgeMsCol, name: "max_age_ms"},
 		{sql: sqliteAddDrainingSinceCol, name: "draining_since"},
-		{sql: sqliteAddVolumesCol, name: "volumes"},
 	} {
 		if _, err := db.Exec(stmt.sql); err != nil {
 			if strings.Contains(err.Error(), "duplicate column") ||
@@ -105,9 +104,9 @@ func NewSQLite(dbPath string, useWal bool) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("store: tenants schema: %w", err)
 	}
 
-	if _, err := db.Exec(sqliteSharedVolumesSchema); err != nil {
+	if _, err := db.Exec(sqliteDropSharedVolumes); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("store: shared volumes schema: %w", err)
+		return nil, fmt.Errorf("store: drop shared volumes: %w", err)
 	}
 
 	slog.Debug("store: opened sqlite database", "path", dbPath)

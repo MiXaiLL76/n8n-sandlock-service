@@ -59,7 +59,7 @@ func toGRPCError(err error) error {
 	if errors.Is(err, runnerruntime.ErrCapacityExhausted) {
 		return runnerctl.CapacityRefusal(err.Error())
 	}
-	if errors.Is(err, runnerruntime.ErrVolumesUnsupported) || errors.Is(err, runnerruntime.ErrCodeSandboxesUnsupported) {
+	if errors.Is(err, runnerruntime.ErrCodeSandboxesUnsupported) {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	}
 	return status.Errorf(codes.Internal, "%v", err)
@@ -139,9 +139,8 @@ func (s *SandboxControlGRPC) CreateSandbox(ctx context.Context, req *pb.CreateSa
 		return nil, status.Error(codes.Internal, "create sandbox returned nil info")
 	}
 	// Echoed so the API can tell a runner that applied the options from one that
-	// ignored them, and see which optional volumes the sandbox did not get.
-	// Strings, numbers and booleans only, so marshalling can't fail.
-	applied, err := json.Marshal(opts.Applied(info.VolumesLeftOut))
+	// ignored them. Strings and numbers only, so marshalling can't fail.
+	applied, err := json.Marshal(opts)
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}

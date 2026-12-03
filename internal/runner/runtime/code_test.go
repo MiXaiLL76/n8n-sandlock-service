@@ -34,11 +34,6 @@ func TestParseCreateOptionsCodeSandbox(t *testing.T) {
 			json:    `{"code_options":{` + validMemory + `}}`,
 			wantErr: "must have egress none",
 		},
-		{
-			name:    "volumes",
-			json:    `{"egress":"none","volumes":[` + volumeJSON(t) + `],"code_options":{` + validMemory + `}}`,
-			wantErr: "cannot have volumes",
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := ParseCreateOptions(tc.json)
@@ -53,11 +48,4 @@ func TestParseCreateOptionsCodeSandbox(t *testing.T) {
 			}
 		})
 	}
-}
-
-func volumeJSON(t *testing.T) string {
-	t.Helper()
-	raw := optionsJSON(t, testVolume())
-	// optionsJSON gives {"volumes":[<volume>]}; keep only the volume.
-	return strings.TrimSuffix(strings.TrimPrefix(raw, `{"volumes":[`), `]}`)
 }

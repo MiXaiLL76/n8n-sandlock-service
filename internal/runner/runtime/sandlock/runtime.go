@@ -235,9 +235,6 @@ func (r *Runtime) CreateSandbox(ctx context.Context, sandboxID string, opts *run
 	if opts == nil {
 		opts = &runnerruntime.CreateOptions{}
 	}
-	if len(opts.Volumes) > 0 {
-		return nil, runnerruntime.ErrVolumesUnsupported
-	}
 	if opts.CodeOpts != nil {
 		return nil, runnerruntime.ErrCodeSandboxesUnsupported
 	}

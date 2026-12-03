@@ -1,3 +1,5 @@
+// This file holds the SQLite schema and its migrations.
+
 package store
 
 const sqliteSchema = `
@@ -44,8 +46,6 @@ const sqliteAddMaxAgeMsCol = `ALTER TABLE sandboxes ADD COLUMN max_age_ms INTEGE
 
 const sqliteAddDrainingSinceCol = `ALTER TABLE sandboxes ADD COLUMN draining_since INTEGER NOT NULL DEFAULT 0`
 
-const sqliteAddVolumesCol = `ALTER TABLE sandboxes ADD COLUMN volumes TEXT NOT NULL DEFAULT '' CHECK (volumes = '' OR (json_valid(volumes) AND json_type(volumes) = 'array'))`
-
 // A name points to at most one code sandbox per tenant that is not draining.
 // Runs after the column migrations: an existing table gains the columns there.
 const sqliteSandboxCodeNameIndex = `CREATE UNIQUE INDEX IF NOT EXISTS ` + codeNameIndex + `
@@ -74,3 +74,7 @@ CREATE INDEX IF NOT EXISTS api_keys_prefix_idx ON api_keys (prefix);
 CREATE INDEX IF NOT EXISTS api_keys_tenant_idx ON api_keys (tenant_id);
 CREATE INDEX IF NOT EXISTS sandboxes_tenant_idx ON sandboxes (tenant_id);
 `
+
+// A database from before the removal of volumes has this table. Its sandboxes
+// table also keeps a volumes column, which has a default and is not read.
+const sqliteDropSharedVolumes = `DROP TABLE IF EXISTS shared_volumes`

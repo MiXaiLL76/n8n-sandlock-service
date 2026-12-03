@@ -3,29 +3,23 @@
 package config
 
 import (
-	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"math"
 	"net"
-	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore"
 	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
 	"github.com/mixaill76/n8n-sandlock-service/internal/logging"
-	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 const (
 	defaultListenAddr       = ":8080"
 	defaultGRPCListenAddr   = ":9090"
-	defaultVolumeLocalAddr  = ":8443"
 	defaultMaxFileBytes     = 10 * 1024 * 1024 // 10 MB
 	defaultHeartbeatGrace   = 45 * time.Second
 	defaultOrphanReapBuffer = 5 * time.Minute
@@ -66,15 +60,6 @@ const (
 	StorePostgres StoreBackend = "postgres"
 )
 
-// VolumeStoreBackend selects where volume objects are stored.
-type VolumeStoreBackend string
-
-const (
-	VolumeStoreNone   VolumeStoreBackend = ""
-	VolumeStoreLocal  VolumeStoreBackend = "local"
-	VolumeStoreRemote VolumeStoreBackend = "remote"
-)
-
 // PostgresConfig holds connection settings for the Postgres store backend.
 type PostgresConfig struct {
 	Host     string
@@ -106,10 +91,6 @@ type APIConfig struct {
 
 	// ScalerKeys is parsed from SANDBOX_API_SCALER_KEYS; may be empty.
 	ScalerKeys map[string]struct{}
-
-	// VolumePublisherKeys is parsed from SANDBOX_API_VOLUME_PUBLISHER_KEYS; may
-	// be empty. See docs/security-model.md, "Volume publisher keys".
-	VolumePublisherKeys map[string]struct{}
 
 	// ListenAddr is the TCP address the API gateway listens on.
 	ListenAddr string
@@ -233,36 +214,6 @@ type APIConfig struct {
 	// ScalerURL is the base URL of the externally-operated Runner Scaler.
 	// Empty disables GET /admin/scaler (it returns 503).
 	ScalerURL string
-
-	// VolumeStore selects where volume objects are stored; empty means no
-	// store. Parsed from SANDBOX_API_VOLUME_STORE.
-	VolumeStore VolumeStoreBackend
-	// VolumeLocalListenAddr is the TCP address of the mTLS listener that
-	// serves volume objects to runners (VolumeStoreLocal). Parsed from
-	// SANDBOX_API_VOLUME_LOCAL_LISTEN_ADDR (default :8443).
-	VolumeLocalListenAddr string
-	// VolumeLocalURL is the https base URL at which runners reach
-	// VolumeLocalListenAddr, which signed object URLs point at
-	// (VolumeStoreLocal).
-	VolumeLocalURL string
-	// VolumeLocalDir is the local store's directory (VolumeStoreLocal).
-	// Parsed from SANDBOX_API_VOLUME_LOCAL_DIR (default <DataDir>/volumes).
-	VolumeLocalDir string
-	// VolumeLocalSigningKey signs the local store's read URLs; nil means a
-	// key random per process (VolumeStoreLocal). Parsed from
-	// SANDBOX_API_VOLUME_LOCAL_SIGNING_KEY.
-	VolumeLocalSigningKey []byte
-	// VolumeLocalPreviousSigningKey verifies them too but signs none.
-	// Parsed from SANDBOX_API_VOLUME_LOCAL_PREVIOUS_SIGNING_KEY.
-	VolumeLocalPreviousSigningKey []byte
-	// VolumeRemoteSocket is the Unix socket of the store helper
-	// (VolumeStoreRemote).
-	VolumeRemoteSocket string
-	// RunnerVolumeKind is the kind of volume object this service's runners
-	// attach, from SANDBOX_API_VOLUME_BUILD: ext4 images with firecracker,
-	// which the API has them build at publish, and tars otherwise. A service
-	// has one kind of runner.
-	RunnerVolumeKind volume.Kind
 }
 
 // LoadAPI reads API gateway configuration from environment variables.
@@ -318,7 +269,7 @@ func loadAPI(localRunner bool) (*APIConfig, error) {
 	}
 
 	// A key in two sets would silently get the role checked first: admin,
-	// then provisioner, then scaler, then volume publisher.
+	// then provisioner, then scaler.
 	cfg.ProvisionerKeys = parseKeySet(envvar.Get("SANDBOX_API_PROVISIONER_KEYS"))
 	for k := range cfg.ProvisionerKeys {
 		if _, isAdmin := cfg.APIKeys[k]; isAdmin {
@@ -334,22 +285,6 @@ func loadAPI(localRunner bool) (*APIConfig, error) {
 			return nil, fmt.Errorf("SANDBOX_API_SCALER_KEYS must not share a key with SANDBOX_API_PROVISIONER_KEYS")
 		}
 	}
-	cfg.VolumePublisherKeys = parseKeySet(envvar.Get("SANDBOX_API_VOLUME_PUBLISHER_KEYS"))
-	for key := range cfg.VolumePublisherKeys {
-		for _, other := range []struct {
-			name string
-			keys map[string]struct{}
-		}{
-			{"SANDBOX_API_KEYS", cfg.APIKeys},
-			{"SANDBOX_API_PROVISIONER_KEYS", cfg.ProvisionerKeys},
-			{"SANDBOX_API_SCALER_KEYS", cfg.ScalerKeys},
-		} {
-			if _, shared := other.keys[key]; shared {
-				return nil, fmt.Errorf("SANDBOX_API_VOLUME_PUBLISHER_KEYS must not share a key with %s", other.name)
-			}
-		}
-	}
-
 	envvar.String("SANDBOX_API_LISTEN_ADDR", &cfg.ListenAddr)
 	envvar.String("SANDBOX_API_GRPC_LISTEN_ADDR", &cfg.GRPCListenAddr)
 
@@ -534,152 +469,7 @@ func loadAPI(localRunner bool) (*APIConfig, error) {
 
 	cfg.ScalerURL = strings.TrimRight(envvar.Get("SANDBOX_API_SCALER_URL"), "/")
 
-	if err := loadVolumeStore(cfg); err != nil {
-		return nil, err
-	}
-	if err := loadVolumeBuild(cfg); err != nil {
-		return nil, err
-	}
-
 	return cfg, nil
-}
-
-func loadVolumeBuild(cfg *APIConfig) error {
-	raw := envvar.Get("SANDBOX_API_VOLUME_BUILD")
-	switch strings.ToLower(raw) {
-	case "":
-		cfg.RunnerVolumeKind = volume.KindTar
-	case "firecracker":
-		if cfg.VolumeStore == VolumeStoreNone {
-			return fmt.Errorf("SANDBOX_API_VOLUME_BUILD=firecracker needs SANDBOX_API_VOLUME_STORE: the images are kept there")
-		}
-		cfg.RunnerVolumeKind = volume.KindExt4
-	default:
-		return fmt.Errorf("SANDBOX_API_VOLUME_BUILD must be empty or firecracker, got %q", raw)
-	}
-	return nil
-}
-
-func loadVolumeStore(cfg *APIConfig) error {
-	backend := envvar.Get("SANDBOX_API_VOLUME_STORE")
-	switch VolumeStoreBackend(strings.ToLower(backend)) {
-	case VolumeStoreNone:
-		return nil
-	case VolumeStoreLocal:
-		cfg.VolumeStore = VolumeStoreLocal
-		localURL, err := parseLocalURL()
-		if err != nil {
-			return err
-		}
-		cfg.VolumeLocalURL = localURL
-		listenAddr, err := parseVolumeLocalListenAddr(cfg)
-		if err != nil {
-			return err
-		}
-		cfg.VolumeLocalListenAddr = listenAddr
-		localDir, err := parseVolumeLocalDir(cfg.DataDir)
-		if err != nil {
-			return err
-		}
-		cfg.VolumeLocalDir = localDir
-		// Set but blank, as from a Secret with an empty value, it would give
-		// every instance a random key of its own.
-		if value, set := os.LookupEnv("SANDBOX_API_VOLUME_LOCAL_SIGNING_KEY"); set && strings.TrimSpace(value) == "" {
-			return fmt.Errorf("SANDBOX_API_VOLUME_LOCAL_SIGNING_KEY is set but empty: set a key, or unset it for a key random per process")
-		}
-		if cfg.VolumeLocalSigningKey, err = parseSigningKey("SANDBOX_API_VOLUME_LOCAL_SIGNING_KEY"); err != nil {
-			return err
-		}
-		if cfg.VolumeLocalPreviousSigningKey, err = parseSigningKey("SANDBOX_API_VOLUME_LOCAL_PREVIOUS_SIGNING_KEY"); err != nil {
-			return err
-		}
-		if cfg.VolumeLocalPreviousSigningKey != nil && cfg.VolumeLocalSigningKey == nil {
-			return fmt.Errorf("SANDBOX_API_VOLUME_LOCAL_PREVIOUS_SIGNING_KEY needs SANDBOX_API_VOLUME_LOCAL_SIGNING_KEY")
-		}
-	case VolumeStoreRemote:
-		cfg.VolumeStore = VolumeStoreRemote
-		socket := envvar.Get("SANDBOX_API_VOLUME_REMOTE_SOCKET")
-		// 107 bytes is the most a Unix socket address holds on Linux.
-		if !filepath.IsAbs(socket) || len(socket) > 107 {
-			return fmt.Errorf("SANDBOX_API_VOLUME_REMOTE_SOCKET must be an absolute path of at most 107 bytes when SANDBOX_API_VOLUME_STORE=remote, got %q", socket)
-		}
-		cfg.VolumeRemoteSocket = socket
-	default:
-		return fmt.Errorf("SANDBOX_API_VOLUME_STORE must be empty, local or remote, got %q", backend)
-	}
-	return nil
-}
-
-// parseLocalURL reads SANDBOX_API_VOLUME_LOCAL_URL without its trailing
-// slash. It takes no path: the object route is served at the root. Errors
-// leave the value out, since a rejected one may hold a secret.
-func parseLocalURL() (string, error) {
-	raw := envvar.Get("SANDBOX_API_VOLUME_LOCAL_URL")
-	if raw == "" {
-		return "", fmt.Errorf("SANDBOX_API_VOLUME_LOCAL_URL must be set when SANDBOX_API_VOLUME_STORE=local")
-	}
-	parsed, err := url.Parse(raw)
-	if err == nil && parsed.Scheme == "http" {
-		return "", fmt.Errorf("SANDBOX_API_VOLUME_LOCAL_URL must be an https URL: volume objects are served only on the listener at SANDBOX_API_VOLUME_LOCAL_LISTEN_ADDR, which requires TLS with a client certificate")
-	}
-	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" ||
-		parsed.User != nil || (parsed.Path != "" && parsed.Path != "/") || strings.ContainsAny(raw, "?#") {
-		return "", fmt.Errorf("SANDBOX_API_VOLUME_LOCAL_URL must be an https URL with a host and port only: no credentials, path, query or fragment")
-	}
-	return strings.TrimRight(raw, "/"), nil
-}
-
-// parseVolumeLocalDir reads SANDBOX_API_VOLUME_LOCAL_DIR, which defaults to
-// <dataDir>/volumes.
-func parseVolumeLocalDir(dataDir string) (string, error) {
-	const name = "SANDBOX_API_VOLUME_LOCAL_DIR"
-	dir := envvar.Get(name)
-	if dir == "" {
-		return filepath.Join(dataDir, "volumes"), nil
-	}
-	dir = filepath.Clean(dir)
-	if !filepath.IsAbs(dir) || dir == string(filepath.Separator) {
-		return "", fmt.Errorf("%s must be an absolute path other than /, got %q", name, dir)
-	}
-	return dir, nil
-}
-
-// parseSigningKey reads a signing key in standard base64, padded or not, nil
-// when unset or blank. Errors never show the value.
-func parseSigningKey(name string) ([]byte, error) {
-	encoded := envvar.Get(name)
-	if encoded == "" {
-		return nil, nil
-	}
-	key, err := base64.RawStdEncoding.Strict().DecodeString(strings.TrimRight(encoded, "="))
-	if err != nil || len(key) < volumestore.MinSigningKeyBytes {
-		return nil, fmt.Errorf("%s must be at least %d bytes in standard base64, such as the output of `openssl rand -base64 %d`", name, volumestore.MinSigningKeyBytes, volumestore.MinSigningKeyBytes)
-	}
-	return key, nil
-}
-
-// parseVolumeLocalListenAddr reads SANDBOX_API_VOLUME_LOCAL_LISTEN_ADDR. One
-// port is one socket, so it refuses the port of any other listener here
-// rather than as an EADDRINUSE crash loop that names no variable.
-func parseVolumeLocalListenAddr(cfg *APIConfig) (string, error) {
-	const name = "SANDBOX_API_VOLUME_LOCAL_LISTEN_ADDR"
-	addr := defaultVolumeLocalAddr
-	if v := envvar.Get(name); v != "" {
-		addr = v
-	}
-	if err := validateListenAddr(addr); err != nil {
-		return "", fmt.Errorf("%s must be host:port (e.g. %s), got %q: %w", name, defaultVolumeLocalAddr, addr, err)
-	}
-	for _, other := range []struct{ name, addr string }{
-		{"SANDBOX_API_LISTEN_ADDR", cfg.ListenAddr},
-		{"SANDBOX_API_GRPC_LISTEN_ADDR", cfg.GRPCListenAddr},
-		{"SANDBOX_API_METRICS_LISTEN_ADDR", cfg.MetricsListenAddr},
-	} {
-		if other.addr != "" && listenPort(addr) == listenPort(other.addr) {
-			return "", fmt.Errorf("%s (%q) must not use the same port as %s (%q)", name, addr, other.name, other.addr)
-		}
-	}
-	return addr, nil
 }
 
 // MetricsOnMainListener reports whether /metrics is served by the public API
@@ -717,9 +507,8 @@ func validateListenAddr(v string) error {
 // listenPort resolves a port the way net.Listen will, so addresses that name
 // one socket compare equal. That covers a padded number (":08080") and a
 // service name (":http"), either of which would otherwise look like a port of
-// its own and start a second server that cannot bind. Metrics and volume
-// addresses are numeric by validateListenAddr, but ListenAddr and
-// GRPCListenAddr are not.
+// its own and start a second server that cannot bind. The metrics address is
+// numeric by validateListenAddr, but ListenAddr and GRPCListenAddr are not.
 func listenPort(addr string) string {
 	_, port, err := net.SplitHostPort(strings.TrimSpace(addr))
 	if err != nil {

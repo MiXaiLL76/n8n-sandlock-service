@@ -178,7 +178,6 @@ func TestStorePersistsDockerMetadata(t *testing.T) {
 		Ephemeral:    true,
 		Egress:       "none",
 		Kind:         KindGeneral,
-		Volumes:      `[{"name":"a","mount_path":"/mnt/a"}]`,
 	}
 	if err := s.Create(rec); err != nil {
 		t.Fatalf("create record: %v", err)
@@ -191,11 +190,8 @@ func TestStorePersistsDockerMetadata(t *testing.T) {
 	if got == nil {
 		t.Fatal("expected record")
 	}
-	if got.ContainerIP != rec.ContainerIP || got.DaemonPort != rec.DaemonPort || !got.Ephemeral || got.Egress != "none" || got.Volumes != rec.Volumes {
+	if got.ContainerIP != rec.ContainerIP || got.DaemonPort != rec.DaemonPort || !got.Ephemeral || got.Egress != "none" {
 		t.Fatalf("unexpected docker metadata: %+v", got)
-	}
-	if err := s.Create(&SandboxRecord{ID: "sandbox-bad-json", Status: "running", Kind: KindGeneral, Volumes: "not json"}); err == nil {
-		t.Fatal("Create() accepted invalid JSON in Volumes")
 	}
 }
 
@@ -229,6 +225,47 @@ func TestEgressMigrationBackfillsPublic(t *testing.T) {
 	}
 	if got.Egress != "public" {
 		t.Fatalf("legacy egress = %q, want public", got.Egress)
+	}
+}
+
+// A database from before the removal of volumes opens, and its sandboxes can
+// be read and created.
+func TestOpensDatabaseWithVolumesSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "api.db")
+	s, err := New(path)
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	for _, statement := range []string{
+		`ALTER TABLE sandboxes ADD COLUMN volumes TEXT NOT NULL DEFAULT '' CHECK (volumes = '' OR (json_valid(volumes) AND json_type(volumes) = 'array'))`,
+		`CREATE TABLE shared_volumes (id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, state TEXT NOT NULL)`,
+		`CREATE INDEX shared_volumes_state_idx ON shared_volumes (state)`,
+		`INSERT INTO shared_volumes (id, sha256, state) VALUES ('a', 'b', 'ready')`,
+		`INSERT INTO sandboxes (id, status, created_at, last_active_at, rootfs_path, socket_path, container_ip, volumes)
+			VALUES ('legacy', 'running', 1, 2, '', '', '', '[{"name":"a","mount_path":"/mnt/a"}]')`,
+	} {
+		if _, err := s.db.Exec(statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	s, err = New(path)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	defer s.Close()
+	if got, err := s.GetAnyKind("legacy"); err != nil || got == nil {
+		t.Fatalf("get legacy row: got=%v err=%v", got, err)
+	}
+	if err := s.Create(&SandboxRecord{ID: "new", Status: "running", Kind: KindGeneral}); err != nil {
+		t.Fatalf("create in a database with the volumes column: %v", err)
+	}
+	var tables int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'shared_volumes'`).Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("shared_volumes tables = %d, err = %v; want the table dropped", tables, err)
 	}
 }
 

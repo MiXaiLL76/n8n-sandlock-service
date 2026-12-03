@@ -20,5 +20,4 @@ These documents describe the upstream service with Docker and Firecracker runner
 - [Limits](limits.md)
 - [Observability](observability.md)
 - [Development guide](development.md)
-- [Volume store helper](volume-store-helper.md)
 - [End-to-end tests](../e2e/README.md)

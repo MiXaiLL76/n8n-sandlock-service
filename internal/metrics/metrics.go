@@ -60,48 +60,6 @@ const (
 	LimitSandbox = "sandbox"
 )
 
-// Volume cache fetch results used with ObserveVolumeCacheFetch.
-const (
-	// VolumeFetchHit is an object served from the cache, including one a
-	// concurrent fetch downloaded.
-	VolumeFetchHit = "hit"
-	// VolumeFetchDownloaded is a download that completed and verified.
-	VolumeFetchDownloaded = "downloaded"
-	// VolumeFetchHTTP is a request that failed or got a status other than
-	// 200, a redirect included.
-	VolumeFetchHTTP = "http"
-	// VolumeFetchSize is a body longer or shorter than the recorded size,
-	// including one cut off mid-transfer.
-	VolumeFetchSize = "size"
-	// VolumeFetchDigest is a body whose sha256 is not the recorded one.
-	VolumeFetchDigest = "digest"
-	// VolumeFetchTimeout is a download that ran out of time.
-	VolumeFetchTimeout = "timeout"
-	// VolumeFetchFull is a fetch refused for want of room, including a disk
-	// that filled during the download, or because the object is larger than
-	// the whole cache.
-	VolumeFetchFull = "full"
-	// VolumeFetchIO is a download that failed writing to the local disk.
-	VolumeFetchIO = "io"
-)
-
-// Volume cache unpack results used with ObserveVolumeCacheUnpack.
-const (
-	// VolumeUnpackSuccess is a tar unpacked into the cache.
-	VolumeUnpackSuccess = "success"
-	// VolumeUnpackInvalid is a tar that breaks the volume tar rules or holds
-	// more than the API counted.
-	VolumeUnpackInvalid = "invalid"
-	// VolumeUnpackFull is an unpack the disk filled up under.
-	VolumeUnpackFull = "full"
-	// VolumeUnpackTimeout is an unpack, or its wait for a slot, that ran out
-	// of the fetch's time.
-	VolumeUnpackTimeout = "timeout"
-	// VolumeUnpackIO is an unpack that failed reading or writing the local
-	// disk.
-	VolumeUnpackIO = "io"
-)
-
 // Handler returns the http.Handler that serves the registry's metrics in
 // Prometheus exposition format.
 func Handler(reg *prometheus.Registry) http.Handler {
@@ -217,7 +175,6 @@ type APIRecorder struct {
 	httpLimited  *prometheus.CounterVec
 	sandboxOps   *prometheus.CounterVec
 	placements   *prometheus.CounterVec
-	volumes      *prometheus.CounterVec
 }
 
 // NewAPIRecorder builds the API recorder. If enabled is false, the returned
@@ -246,16 +203,7 @@ func NewAPIRecorder(enabled bool) *APIRecorder {
 		},
 		[]string{"result"},
 	)
-	volumes := prometheus.NewCounterVec(
-		prometheus.CounterOpts{
-			Namespace:   Namespace,
-			Name:        "create_volumes_total",
-			Help:        "Volumes of the sandbox creates the API saved, by result: attached, or why the volume was left out.",
-			ConstLabels: prometheus.Labels{"role": RoleAPI},
-		},
-		[]string{"result"},
-	)
-	reg.MustRegister(sandboxOps, placements, volumes)
+	reg.MustRegister(sandboxOps, placements)
 	return &APIRecorder{
 		reg:          reg,
 		httpRequests: httpReq,
@@ -264,7 +212,6 @@ func NewAPIRecorder(enabled bool) *APIRecorder {
 		httpLimited:  buildLimitMetrics(reg, RoleAPI),
 		sandboxOps:   sandboxOps,
 		placements:   placements,
-		volumes:      volumes,
 	}
 }
 
@@ -324,27 +271,6 @@ func (r *APIRecorder) PlacementCount(result string) float64 {
 		return 0
 	}
 	return testutil.ToFloat64(r.placements.WithLabelValues(result))
-}
-
-// VolumeAttached is the result of a volume a saved create attached; any other
-// result is why the volume was left out.
-const VolumeAttached = "attached"
-
-// ObserveCreateVolume records one volume of a saved create.
-func (r *APIRecorder) ObserveCreateVolume(result string) {
-	if r.reg == nil {
-		return
-	}
-	r.volumes.WithLabelValues(result).Inc()
-}
-
-// CreateVolumeCount returns the counter value for volumes with the result.
-// Intended for tests in other packages.
-func (r *APIRecorder) CreateVolumeCount(result string) float64 {
-	if r.reg == nil {
-		return 0
-	}
-	return testutil.ToFloat64(r.volumes.WithLabelValues(result))
 }
 
 // ObserveRequestLimited records a request turned away by the given limit
@@ -420,40 +346,18 @@ var containerOpBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 12
 // (snapshot load on a cold page cache), far below the container-op range.
 var lifecycleStepBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5}
 
-// volumeBuildBuckets covers a volume build from the tar's first byte to the
-// image's last: seconds for small volumes, minutes for large ones.
-var volumeBuildBuckets = []float64{1, 2, 5, 10, 20, 30, 60, 120, 300, 600}
-
-// volumeDownloadBuckets covers objects from megabytes to several gigabytes. 300
-// is the default fetch timeout; 600 is for a raised one.
-var volumeDownloadBuckets = []float64{0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600}
-
-// volumeUnpackBuckets covers unpacks from small tars, done in milliseconds, to
-// several gigabytes. 300 is the default fetch timeout, which the unpack shares;
-// 600 is for a raised one.
-var volumeUnpackBuckets = []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600}
-
 // RunnerRecorder owns the metric instruments emitted by the runner binary.
 type RunnerRecorder struct {
-	reg                  *prometheus.Registry
-	httpRequests         *prometheus.CounterVec
-	httpDuration         *prometheus.HistogramVec
-	httpInflight         prometheus.Gauge
-	httpLimited          *prometheus.CounterVec
-	containerOps         *prometheus.CounterVec
-	containerOpDuration  *prometheus.HistogramVec
-	lifecycleSteps       *prometheus.HistogramVec
-	guestDeaths          prometheus.Counter
-	recoveries           *prometheus.CounterVec
-	volumeMounts         *prometheus.CounterVec
-	volumeBuilds         *prometheus.CounterVec
-	volumeBuildDuration  prometheus.Histogram
-	volumeCacheFetches   *prometheus.CounterVec
-	volumeCacheDownloads prometheus.Histogram
-	volumeCacheEvictions prometheus.Counter
-	volumeCacheUnpacks   *prometheus.CounterVec
-	volumeUnpackDuration prometheus.Histogram
-	volumesLeftOut       *prometheus.CounterVec
+	reg                 *prometheus.Registry
+	httpRequests        *prometheus.CounterVec
+	httpDuration        *prometheus.HistogramVec
+	httpInflight        prometheus.Gauge
+	httpLimited         *prometheus.CounterVec
+	containerOps        *prometheus.CounterVec
+	containerOpDuration *prometheus.HistogramVec
+	lifecycleSteps      *prometheus.HistogramVec
+	guestDeaths         prometheus.Counter
+	recoveries          *prometheus.CounterVec
 }
 
 // NewRunnerRecorder builds the runner recorder. If enabled is false, the
@@ -510,109 +414,18 @@ func NewRunnerRecorder(enabled bool) *RunnerRecorder {
 		},
 		[]string{"result"},
 	)
-	volumesLeftOut := prometheus.NewCounterVec(
-		prometheus.CounterOpts{
-			Namespace:   Namespace,
-			Name:        "volumes_left_out_total",
-			Help:        "Optional volumes a create left out of the sandbox, labeled by reason.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-		[]string{"reason"},
-	)
-	reg.MustRegister(volumesLeftOut)
-	volumeMounts := prometheus.NewCounterVec(
-		prometheus.CounterOpts{
-			Namespace:   Namespace,
-			Name:        "volume_mount_requests_total",
-			Help:        "Volume mount requests sent to a guest daemon after a create or cold boot, labeled by result.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-		[]string{"result"},
-	)
-	volumeBuilds := prometheus.NewCounterVec(
-		prometheus.CounterOpts{
-			Namespace:   Namespace,
-			Name:        "volume_builds_total",
-			Help:        "Volume image builds requested from the runner, labeled by result.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-		[]string{"result"},
-	)
-	volumeCacheFetches := prometheus.NewCounterVec(
-		prometheus.CounterOpts{
-			Namespace:   Namespace,
-			Name:        "volume_cache_fetches_total",
-			Help:        "Volume object fetches by result: hit, downloaded, or why a download failed or was refused (http, size, digest, timeout, full, io).",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-		[]string{"result"},
-	)
-	volumeBuildDuration := prometheus.NewHistogram(
-		prometheus.HistogramOpts{
-			Namespace:   Namespace,
-			Name:        "volume_build_duration_seconds",
-			Help:        "Duration of the volume image builds the runner accepted, from the tar's first byte to the end of the call.",
-			Buckets:     volumeBuildBuckets,
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-	)
-	volumeCacheDownloads := prometheus.NewHistogram(
-		prometheus.HistogramOpts{
-			Namespace:   Namespace,
-			Name:        "volume_cache_download_duration_seconds",
-			Help:        "Duration of successful volume object downloads in seconds, verification included.",
-			Buckets:     volumeDownloadBuckets,
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-	)
-	volumeCacheEvictions := prometheus.NewCounter(
-		prometheus.CounterOpts{
-			Namespace:   Namespace,
-			Name:        "volume_cache_evictions_total",
-			Help:        "Unused volume objects evicted from the cache to make room for a download.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-	)
-	volumeCacheUnpacks := prometheus.NewCounterVec(
-		prometheus.CounterOpts{
-			Namespace:   Namespace,
-			Name:        "volume_cache_unpacks_total",
-			Help:        "Volume tars the cache unpacked, by result: success, or why the unpack failed (invalid, full, timeout, io).",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-		[]string{"result"},
-	)
-	volumeUnpackDuration := prometheus.NewHistogram(
-		prometheus.HistogramOpts{
-			Namespace:   Namespace,
-			Name:        "volume_cache_unpack_duration_seconds",
-			Help:        "Duration of successful volume tar unpacks in seconds, from the unpack slot to the tree in place.",
-			Buckets:     volumeUnpackBuckets,
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-	)
-	reg.MustRegister(containerOps, containerOpDuration, lifecycleSteps, guestDeaths, recoveries, volumeMounts, volumeBuilds, volumeBuildDuration,
-		volumeCacheFetches, volumeCacheDownloads, volumeCacheEvictions, volumeCacheUnpacks, volumeUnpackDuration)
+	reg.MustRegister(containerOps, containerOpDuration, lifecycleSteps, guestDeaths, recoveries)
 	return &RunnerRecorder{
-		reg:                  reg,
-		httpRequests:         httpReq,
-		httpDuration:         httpDur,
-		httpInflight:         buildInflightGauge(reg, RoleRunner),
-		httpLimited:          buildLimitMetrics(reg, RoleRunner),
-		containerOps:         containerOps,
-		containerOpDuration:  containerOpDuration,
-		lifecycleSteps:       lifecycleSteps,
-		guestDeaths:          guestDeaths,
-		recoveries:           recoveries,
-		volumeMounts:         volumeMounts,
-		volumeBuilds:         volumeBuilds,
-		volumeBuildDuration:  volumeBuildDuration,
-		volumeCacheFetches:   volumeCacheFetches,
-		volumeCacheDownloads: volumeCacheDownloads,
-		volumeCacheEvictions: volumeCacheEvictions,
-		volumeCacheUnpacks:   volumeCacheUnpacks,
-		volumeUnpackDuration: volumeUnpackDuration,
-		volumesLeftOut:       volumesLeftOut,
+		reg:                 reg,
+		httpRequests:        httpReq,
+		httpDuration:        httpDur,
+		httpInflight:        buildInflightGauge(reg, RoleRunner),
+		httpLimited:         buildLimitMetrics(reg, RoleRunner),
+		containerOps:        containerOps,
+		containerOpDuration: containerOpDuration,
+		lifecycleSteps:      lifecycleSteps,
+		guestDeaths:         guestDeaths,
+		recoveries:          recoveries,
 	}
 }
 
@@ -696,114 +509,6 @@ func (r *RunnerRecorder) ObserveRecovery(success bool) {
 		return
 	}
 	r.recoveries.WithLabelValues(resultLabel(success)).Inc()
-}
-
-// ObserveVolumeMount records the result of a volume mount request: "success"
-// or a failure reason.
-func (r *RunnerRecorder) ObserveVolumeMount(result string) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.volumeMounts.WithLabelValues(result).Inc()
-}
-
-// ObserveVolumeBuild records the result of a volume build request: "success",
-// a failure reason, or why the runner did not build. The caller passes fixed
-// values only.
-func (r *RunnerRecorder) ObserveVolumeBuild(result string) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.volumeBuilds.WithLabelValues(result).Inc()
-}
-
-// ObserveVolumeBuildDuration records how long a volume build the runner
-// accepted took, whatever its result, from the tar's first byte to the end of
-// the call.
-func (r *RunnerRecorder) ObserveVolumeBuildDuration(dur time.Duration) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.volumeBuildDuration.Observe(dur.Seconds())
-}
-
-// ObserveVolumeCacheFetch records the result of a volume cache fetch (one of
-// the VolumeFetch* values).
-func (r *RunnerRecorder) ObserveVolumeCacheFetch(result string) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.volumeCacheFetches.WithLabelValues(result).Inc()
-}
-
-// ObserveVolumeCacheDownload records how long a successful download took.
-func (r *RunnerRecorder) ObserveVolumeCacheDownload(dur time.Duration) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.volumeCacheDownloads.Observe(dur.Seconds())
-}
-
-// ObserveVolumeCacheEviction records one object evicted from the volume cache.
-func (r *RunnerRecorder) ObserveVolumeCacheEviction() {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.volumeCacheEvictions.Inc()
-}
-
-// ObserveVolumeCacheUnpack records the result of a volume tar unpack (one of
-// the VolumeUnpack* values).
-func (r *RunnerRecorder) ObserveVolumeCacheUnpack(result string) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.volumeCacheUnpacks.WithLabelValues(result).Inc()
-}
-
-// ObserveVolumeCacheUnpackDuration records how long a successful unpack took.
-func (r *RunnerRecorder) ObserveVolumeCacheUnpackDuration(dur time.Duration) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.volumeUnpackDuration.Observe(dur.Seconds())
-}
-
-// ObserveVolumeLeftOut records an optional volume a create left out, with one
-// of the runtime's VolumeLeftOut reasons.
-func (r *RunnerRecorder) ObserveVolumeLeftOut(reason string) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.volumesLeftOut.WithLabelValues(reason).Inc()
-}
-
-// SetVolumeCache registers scrape-time gauges for the volume cache: the bytes
-// its budget counts, its entries, and the entries a sandbox holds.
-func (r *RunnerRecorder) SetVolumeCache(bytes, entries, pinned func() float64) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.reg.MustRegister(
-		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-			Namespace:   Namespace,
-			Name:        "volume_cache_bytes",
-			Help:        "Bytes the volume cache budget counts: allocated bytes of cached objects plus the declared size of downloads in progress.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		}, bytes),
-		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-			Namespace:   Namespace,
-			Name:        "volume_cache_entries",
-			Help:        "Volume objects in the cache.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		}, entries),
-		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-			Namespace:   Namespace,
-			Name:        "volume_cache_pinned_entries",
-			Help:        "Cached volume objects held by at least one sandbox, which are never evicted.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		}, pinned),
-	)
 }
 
 // SetActiveContainers registers a scrape-time gauge that calls f to read the
@@ -938,60 +643,6 @@ func (r *RunnerRecorder) RecoveryCount(success bool) float64 {
 		return 0
 	}
 	return testutil.ToFloat64(r.recoveries.WithLabelValues(resultLabel(success)))
-}
-
-// VolumeMountCount returns the counter value for volume mount requests with the
-// given result. Intended for tests in other packages.
-func (r *RunnerRecorder) VolumeMountCount(result string) float64 {
-	if r == nil || r.reg == nil {
-		return 0
-	}
-	return testutil.ToFloat64(r.volumeMounts.WithLabelValues(result))
-}
-
-// VolumeBuildCount returns the counter value for volume build requests with
-// the given result. Intended for tests in other packages.
-func (r *RunnerRecorder) VolumeBuildCount(result string) float64 {
-	if r == nil || r.reg == nil {
-		return 0
-	}
-	return testutil.ToFloat64(r.volumeBuilds.WithLabelValues(result))
-}
-
-// VolumeCacheFetchCount returns the counter value for volume cache fetches with
-// the given result. Intended for tests in other packages.
-func (r *RunnerRecorder) VolumeCacheFetchCount(result string) float64 {
-	if r == nil || r.reg == nil {
-		return 0
-	}
-	return testutil.ToFloat64(r.volumeCacheFetches.WithLabelValues(result))
-}
-
-// VolumeCacheEvictionCount returns the counter value for volume cache
-// evictions. Intended for tests in other packages.
-func (r *RunnerRecorder) VolumeCacheEvictionCount() float64 {
-	if r == nil || r.reg == nil {
-		return 0
-	}
-	return testutil.ToFloat64(r.volumeCacheEvictions)
-}
-
-// VolumeCacheUnpackCount returns the counter value for volume tar unpacks with
-// the given result. Intended for tests in other packages.
-func (r *RunnerRecorder) VolumeCacheUnpackCount(result string) float64 {
-	if r == nil || r.reg == nil {
-		return 0
-	}
-	return testutil.ToFloat64(r.volumeCacheUnpacks.WithLabelValues(result))
-}
-
-// VolumeLeftOutCount returns the counter value for optional volumes left out
-// with the given reason. Intended for tests in other packages.
-func (r *RunnerRecorder) VolumeLeftOutCount(reason string) float64 {
-	if r == nil || r.reg == nil {
-		return 0
-	}
-	return testutil.ToFloat64(r.volumesLeftOut.WithLabelValues(reason))
 }
 
 func resultLabel(success bool) string {

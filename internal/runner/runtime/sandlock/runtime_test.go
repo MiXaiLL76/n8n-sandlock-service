@@ -318,11 +318,7 @@ func TestCPULimitAboveOneCoreReportsCores(t *testing.T) {
 
 func TestCreateRefusals(t *testing.T) {
 	h := newHarness(t, func(config *Config) { config.CapacityTotal = 1 })
-	_, err := h.CreateSandbox(t.Context(), firstID, &runnerruntime.CreateOptions{Volumes: runnerruntime.Volumes{{}}})
-	if !errors.Is(err, runnerruntime.ErrVolumesUnsupported) {
-		t.Errorf("volumes: %v", err)
-	}
-	_, err = h.CreateSandbox(t.Context(), firstID, &runnerruntime.CreateOptions{CodeOpts: &runnerruntime.CodeOptions{}})
+	_, err := h.CreateSandbox(t.Context(), firstID, &runnerruntime.CreateOptions{CodeOpts: &runnerruntime.CodeOptions{}})
 	if !errors.Is(err, runnerruntime.ErrCodeSandboxesUnsupported) {
 		t.Errorf("code sandbox: %v", err)
 	}

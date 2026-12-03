@@ -20,7 +20,7 @@ type CodeOptions struct {
 	MemoryMB int64 `json:"memory_mb"`
 }
 
-func validateCodeSandboxOptions(options *CodeOptions, egress Egress, volumes Volumes) error {
+func validateCodeSandboxOptions(options *CodeOptions, egress Egress) error {
 	if options == nil {
 		return nil
 	}
@@ -29,9 +29,6 @@ func validateCodeSandboxOptions(options *CodeOptions, egress Egress, volumes Vol
 	}
 	if egress != EgressNone {
 		return errors.New("code_options: a code sandbox must have egress none")
-	}
-	if len(volumes) > 0 {
-		return errors.New("code_options: a code sandbox cannot have volumes")
 	}
 	return nil
 }

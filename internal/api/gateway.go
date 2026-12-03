@@ -11,12 +11,23 @@ import (
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumes"
 	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 	"github.com/mixaill76/n8n-sandlock-service/internal/limits"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
-	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
+
+// RouterOption configures NewGatewayRouter.
+type RouterOption func(*routerOptions)
+
+type routerOptions struct {
+	// runnerTransport is nil for the default transport.
+	runnerTransport http.RoundTripper
+}
+
+// WithRunnerTransport makes the router reach the runner through transport.
+func WithRunnerTransport(transport http.RoundTripper) RouterOption {
+	return func(options *routerOptions) { options.runnerTransport = transport }
+}
 
 // NewGatewayRouter creates the public API gateway that manages state and
 // coordinates with registered runner services. If rec is enabled, HTTPMiddleware
@@ -66,12 +77,7 @@ func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.
 	mux.HandleFunc("GET /sandboxes", handleListSandboxes(s))
 	// A create holds its slot until the runner is done, even after the client
 	// has gone, so a burst of creates is bounded like any other request.
-	// Without a volume store, no volume is found.
-	attacher := volumes.NewAttacher(nil, nil, volume.KindTar)
-	if options.sharedVolumes != nil {
-		attacher = options.sharedVolumes.Attacher()
-	}
-	mux.HandleFunc("POST /sandboxes", limitTenant(handleCreateSandbox(s, s, reg, cfg, rec, quota, attacher)))
+	mux.HandleFunc("POST /sandboxes", limitTenant(handleCreateSandbox(s, s, reg, cfg, rec, quota)))
 	if cfg.CodeSandboxesEnabled {
 		mux.HandleFunc("POST /code/sandboxes", limitTenant(handleCreateCodeSandbox(s, s, reg, cfg, rec, quota, &singleflight.Group{})))
 		mux.HandleFunc("DELETE /code/sandboxes/{id}", handleDeleteCodeSandbox(s, reg, cfg, rec))
@@ -92,8 +98,6 @@ func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.
 	mux.HandleFunc("GET /admin/runners", handleListRunners(reg))
 	mux.HandleFunc("PUT /admin/runners/{id}/cordon", handleSetRunnerCordon(reg, cfg, true))
 	mux.HandleFunc("DELETE /admin/runners/{id}/cordon", handleSetRunnerCordon(reg, cfg, false))
-
-	registerSharedVolumeRoutes(mux, options.sharedVolumes)
 
 	proxy := limitTenant(sandboxProxy(proxyRoute{}))
 	uploadProxy := limitTenant(sandboxProxy(proxyRoute{limitBody: true}))
@@ -123,7 +127,7 @@ func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.
 	if rec.Enabled() {
 		handler = metrics.HTTPMiddleware(rec)(handler)
 	}
-	handler = AuthMiddleware(cfg.APIKeys, cfg.ProvisionerKeys, cfg.ScalerKeys, cfg.VolumePublisherKeys, s, keyCache)(handler)
+	handler = AuthMiddleware(cfg.APIKeys, cfg.ProvisionerKeys, cfg.ScalerKeys, s, keyCache)(handler)
 	handler = publicPaths.RejectOtherMethods(handler)
 	handler = LoggingMiddleware(handler)
 	if cfg.EnableCORS {

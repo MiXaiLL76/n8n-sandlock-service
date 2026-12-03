@@ -6,12 +6,11 @@ Every limit — requests in progress, quotas, sizes, timeouts, idle windows — 
 
 ### API keys and tenants
 
-There are five key classes:
+There are four key classes:
 
-- `SANDBOX_API_KEYS` are admin keys. An admin key can create/list/delete any sandbox, manage tenants and mint tenant API keys via the admin API, and manage shared volumes.
+- `SANDBOX_API_KEYS` are admin keys. An admin key can create/list/delete any sandbox, manage tenants and mint tenant API keys via the admin API.
 - `SANDBOX_API_PROVISIONER_KEYS` are provisioner keys: `POST /admin/tenants`, `PATCH /admin/tenants/{id}` and `DELETE /admin/tenants/{id}` only, `403` everywhere else. Why the class exists and what it does not protect: [security-model.md](security-model.md#provisioner-keys).
 - `SANDBOX_API_SCALER_KEYS` are scaler keys: `GET /admin/runners` and `PUT`/`DELETE /admin/runners/{id}/cordon` only, `403` on every other path ([security-model.md](security-model.md#scaler-keys)).
-- `SANDBOX_API_VOLUME_PUBLISHER_KEYS` are volume publisher keys: the [shared volume](#shared-volumes) routes only, `403` on every other path ([security-model.md](security-model.md#volume-publisher-keys)).
 - Tenant keys are minted by an admin (or returned when a tenant is created). A tenant key may only create sandboxes for that tenant and may only list/get/delete/proxy its own sandboxes. Self-hosted operators can ignore tenant APIs entirely and keep using the admin key.
 
 Tenant keys are returned in plaintext once on create; only a hash is stored. Each API replica remembers a tenant key lookup for `SANDBOX_API_KEY_CACHE_TTL` (default `15s`), so a revoked key, or the key of a deleted tenant, can still be accepted by other replicas for up to that long.
@@ -174,7 +173,7 @@ Sandboxes past their idle-delete window stay listed until the sweeper removes th
 ]
 ```
 
-`tenant_id` is the owning tenant, or `__admin__` for an admin-owned sandbox. A tenant key only ever sees its own id. `volumes` is as under [`POST /sandboxes`](#post-sandboxes).
+`tenant_id` is the owning tenant, or `__admin__` for an admin-owned sandbox. A tenant key only ever sees its own id.
 
 **Errors:** `400` `tenant_id` is neither a UUID nor `__admin__`, or is given more than once, `403` `tenant_id` sent with a tenant key
 
@@ -201,7 +200,7 @@ Create a sandbox. With no request body, the service generates a UUID. Callers ma
 }
 ```
 
-If that ID still belongs to the caller and is within its idle-delete window, the existing sandbox is returned, or `409` if the request names an `egress` or `volumes` that differ from the sandbox's. If it has passed the window, the stale sandbox is deleted before the ID is reused. If the ID belongs to another tenant (or to admin when the caller is a tenant), the request fails with `409`.
+If that ID still belongs to the caller and is within its idle-delete window, the existing sandbox is returned, or `409` if the request names an `egress` that differs from that of the sandbox. If it has passed the window, the stale sandbox is deleted before the ID is reused. If the ID belongs to another tenant (or to admin when the caller is a tenant), the request fails with `409`.
 
 Disconnecting before the response does not cancel a create a runner has accepted: if it succeeds, the sandbox is still created and tracked, and can be found by listing or by repeating the request with the same `id`. A disconnect after a runner refused it (below) ends the create with nothing created.
 
@@ -228,23 +227,6 @@ When no runner is eligible, it is the same except for `error`: `no sandbox runne
 ```
 
 - `egress` (string, default `"public"`) — outbound network policy. `"public"`: the internet, minus the [blocked destinations](security-model.md#guest-to-host-and-network). `"none"`: nothing leaves the sandbox, DNS included; the API still reaches it. Fixed at creation: a reconnect to an existing `id` that names a different mode is refused with `409`, so a caller asking for `"none"` never gets an open sandbox back.
-- `volumes` (array) — read-only [shared volumes](#shared-volumes) to attach, at most 8:
-
-```json
-{
-  "volumes": [
-    {"name": "n8n-assistant-2.45.5", "mount_path": "/mnt/assistant", "optional": true},
-    {"digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "mount_path": "/mnt/tools"}
-  ]
-}
-```
-
-  - `name` or `digest`, exactly one. Tenant and admin keys may attach any shared volume.
-  - `mount_path`: absolute and clean, below `/mnt/`, at most 255 bytes. Two volumes can't share a path or sit one below the other, and one volume can't be attached twice.
-  - `optional` (default `false`): a required volume the sandbox can't have fails the create, and nothing is created. An optional one is left out, and the response says why.
-  - Fixed at creation: the sandbox keeps the versions it got, also across stop and wake. A reconnect that names `volumes` must name the same ones, in any order, by name or digest, with the same `mount_path` and `optional`, or gets `409` `sandbox_settings_mismatch`.
-  - A service from before volumes answers `400` to a create that names them.
-
 Unknown fields return `400`.
 
 With a tenant key, the sandbox is owned by that tenant and counts toward the tenant's `max_sandboxes` quota (`403` when exceeded). With an admin key, the sandbox is stored with `tenant_id` `__admin__` (admin-owned; not visible to tenant keys; admins see all sandboxes in list).
@@ -263,27 +245,11 @@ Resource limits (memory, CPU, process count) are configured on the runner via en
   "last_active_at": 1700000000,
   "ephemeral": false,
   "egress": "public",
-  "tenant_id": "uuid",
-  "volumes": [
-    {"name": "n8n-assistant-2.45.5", "digest": "sha256:9f86…0a08", "scope": "shared", "mount_path": "/mnt/assistant", "optional": true, "attached": true},
-    {"name": "n8n-knowledge-x", "mount_path": "/mnt/knowledge", "optional": true, "attached": false, "reason": "not_found"}
-  ]
+  "tenant_id": "uuid"
 }
 ```
 
-`volumes` lists the volumes the create asked for, in request order, and is left out for a sandbox without any. `scope` is left out for a volume that wasn't found. `reason` says why a volume with `attached: false` was left out; treat a reason not listed here as left out too:
-
-| `reason` | Meaning |
-| --- | --- |
-| `not_found` | No ready shared volume with this name or digest |
-| `no_image` | Published before the service built images, so its runners can't attach it |
-| `too_large` | With the required volumes and the optional ones before it, over the [size limit](limits.md#sandbox-volumes) |
-| `store_unavailable` | The volume store issued no download link for it |
-| `cache_full`, `timeout`, `download`, `unpack` | The runner could not get it in time, or at all; a timed-out download goes on for later sandboxes |
-| `drive`, `mount_point`, `mount` | The sandbox could not mount it |
-| `error` | Anything else |
-
-**Errors:** `400` invalid request body, supplied id, `egress` value or `volumes` entry (the message names the entry), `403` tenant sandbox quota exceeded (when creates on other API pods filled it first, the runner create is rolled back), `409` if the supplied id is owned by another tenant/admin, exists with a different `egress` than requested, or the tenant was deleted before the sandbox row could be stored (runner create is rolled back), `409` `sandbox_settings_mismatch` if it exists with other volumes, `422` `volume_not_found`, `volume_no_image` or `volume_too_large`: a required volume is left out for that `reason`, nothing created, `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `500` the runner refused the volumes, as when `SANDBOX_API_VOLUME_BUILD` doesn't match it, or a required volume failed on it, `502` stale sandbox cleanup failed, or the runner did not confirm the requested `egress` or volumes (runner create is rolled back; a runner from before egress modes only serves `public`, one from before volumes attaches none), `503` `no_capacity`: no runner is eligible or has room (see above), `503` `volume_store_unavailable`: no download link for a required volume, nothing created
+**Errors:** `400` invalid request body, supplied id or `egress` value, `403` tenant sandbox quota exceeded (when creates on other API pods filled it first, the runner create is rolled back), `409` if the supplied id is owned by another tenant/admin, exists with a different `egress` than requested, or the tenant was deleted before the sandbox row could be stored (runner create is rolled back), `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` stale sandbox cleanup failed, or the runner did not confirm the requested `egress` (runner create is rolled back), `503` `no_capacity`: no runner is eligible or has room (see above)
 
 **Examples:**
 
@@ -338,7 +304,7 @@ Each API replica writes `last_active_at` every `SANDBOX_API_ACTIVITY_WRITE_INTER
 }
 ```
 
-`status` is `running` or `stopped`; an ephemeral sandbox is only ever `running`. `egress` is the mode the sandbox was created with. `tenant_id` is the owner, `__admin__` for an admin-owned sandbox. `volumes` is as under [`POST /sandboxes`](#post-sandboxes).
+`status` is `running` or `stopped`; an ephemeral sandbox is only ever `running`. `egress` is the mode the sandbox was created with. `tenant_id` is the owner, `__admin__` for an admin-owned sandbox.
 
 **Errors:** `400` invalid id, `404` not found
 
@@ -1160,94 +1126,6 @@ Admin only. Mint an additional API key for the tenant. Returns plaintext `api_ke
 ### DELETE /admin/tenants/{id}/keys/{keyId}
 
 Admin only. Revoke an API key (`204`). The API replica that handles the revoke rejects the key from the next request on; other replicas may still accept it for up to `SANDBOX_API_KEY_CACHE_TTL` (default `15s`). Exec streams that are already open keep running.
-
----
-
-## Shared volumes
-
-A shared volume is a tar of content published for all tenants. It is addressed by the sha256 of its tar, as `sha256:<64 lowercase hex digits>`, and may carry a name. Tenant and admin keys attach it with `volumes` on [`POST /sandboxes`](#post-sandboxes). These routes take admin and volume publisher keys only; tenant, provisioner and scaler keys get `403`. Without a volume store (`SANDBOX_API_VOLUME_STORE` empty) admin and volume publisher keys get `501` with reason `volume_store_disabled`. Limits are in [limits.md](limits.md#shared-volumes).
-
-A shared volume as these routes return it:
-
-```json
-{
-  "digest": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-  "name": "n8n-assistant-2.45.5",
-  "bytes": 104857600,
-  "tar": {"entries": 41234, "content_bytes": 391000000, "decompressed_bytes": 412000000},
-  "image": {"bytes": 1073741824, "digest": "sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"},
-  "published_at": 1763380000
-}
-```
-
-- `bytes` is the tar as published. `tar.entries` counts the entries, plus each parent directory the tar does not list. `tar.content_bytes` is the total size of its regular files. `tar.decompressed_bytes` is its length after decompression.
-- `image` is the ext4 image a runner built of the tar. It is left out when the volume has none: without `SANDBOX_API_VOLUME_BUILD=firecracker`, or when the volume was published before it was set.
-- `name` is left out when the volume has none.
-- `published_at` is the Unix time in seconds it became ready.
-
-No route returns the content.
-
-### PUT /shared-volumes/sha256:{hex}
-
-Publishes the request body, a tar or a gzip-compressed tar, with `Content-Length` (no chunked upload). The optional query parameter `name` names the volume: 1 to 128 bytes of `a-z`, `0-9`, `.`, `_` and `-`, starting and ending with a letter or digit.
-
-The API checks the tar while it arrives, and stores it only if all of these hold:
-
-- It holds only directories, regular files and symbolic links, with relative paths without `..`.
-- No entry goes through a symbolic link of the tar.
-- It has at least one entry and is within the limits.
-- It has the sha256 in the URL.
-
-The API answers before it reads the body when it can: `200` for a digest that is published, `409`, `411`, `413` for a `Content-Length` over the limit, `422` for a `Content-Length` of 0 and `429` when this API instance has no free publish slot. A client that sends `Expect: 100-continue` then uploads nothing. The API checks the other limits while the tar arrives. An upload may take as long as it keeps sending: it fails with `408` after a minute without a byte, or after an hour. Once the body has arrived, the publish finishes even if the client goes away.
-
-With `SANDBOX_API_VOLUME_BUILD=firecracker`, a runner builds the volume's ext4 image in the same request. A busy runner passes the build on; a failed build is not retried.
-
-A name never moves to another digest. To publish other content under a name, `DELETE` the volume that has it, then publish.
-
-**Response:** `201 Created` with the volume and `Location: /shared-volumes/sha256:{hex}`. `200 OK` with the volume when this digest is already published: its body is not read, and the volume gets the name if it has none.
-
-**Errors:**
-
-| Status | `reason` | When |
-| --- | --- | --- |
-| `400` | | Malformed digest, name or query string, `name` given twice, another query parameter, or the body broke off |
-| `403` | | Not an admin or volume publisher key |
-| `408` | | The upload stalled for a minute or took more than an hour |
-| `409` | `name_taken` | Another volume, ready or being published, has the name |
-| `409` | `name_mismatch` | This digest is published under another name |
-| `409` | `publish_in_progress` | This digest is being published by another request. `Retry-After: 30` |
-| `409` | `shared_volume_limit` | The service holds its maximum number of shared volumes |
-| `411` | | No `Content-Length` |
-| `413` | `too_large` | The tar, its counts or its image are over a [limit](limits.md#shared-volumes) |
-| `422` | `invalid_tar` | The tar breaks a rule above, can't be read, or has no entries |
-| `422` | `digest_mismatch` | The body does not have the sha256 in the URL |
-| `422` | `build_failed` | The image build failed because of the tar (`tar`, `too_large`, `no_space`) |
-| `429` | `publish_limit` | Two publishes are already in progress on this API instance. `Retry-After: 30` |
-| `501` | `volume_store_disabled` | No volume store |
-| `502` | `build_failed` | The image build failed on the runner. The message names the reason |
-| `503` | `no_capacity` | No runner took the image build within 5 minutes. `Retry-After: 30` |
-| `503` | `publish_interrupted` | The API instance is shutting down, or the publish lost its lease. Publish again: the retry answers `200` if the volume got published after all |
-
-A failed publish removes what it stored. If that removal fails, the API logs a warning, and a later sweep removes it. A volume that became ready although its publish failed, as when the database's answer was lost, stays published: a retry answers `200`.
-
-**Example:**
-
-```bash
-curl -T bundle.tar -H "X-Api-Key: VOLUME_PUBLISHER_KEY" \
-  "http://sandbox-api:8080/shared-volumes/sha256:$(sha256sum bundle.tar | cut -d' ' -f1)?name=n8n-assistant-2.45.5"
-```
-
-### GET /shared-volumes/sha256:{hex}
-
-Returns the volume (`200`), `404` if no volume with that digest is ready. `HEAD` answers the same without a body.
-
-### GET /shared-volumes
-
-Returns every ready volume as an array, newest first, without paging. `?name={name}` returns the one with that name, or `[]`.
-
-### DELETE /shared-volumes/sha256:{hex}
-
-Deletes the volume (`204`). It is hidden and its name is free at once. Sandboxes that have it keep it. A sweep removes its stored objects no sooner than 20 minutes later, so that a sandbox create that found it before the delete can still download it. `404` if no volume with that digest is ready, `409` `publish_in_progress` while it is being published.
 
 ---
 

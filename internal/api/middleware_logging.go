@@ -3,11 +3,8 @@ package api
 import (
 	"log/slog"
 	"net/http"
-	"net/url"
-	"strings"
 	"time"
 
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore"
 	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 )
 
@@ -35,27 +32,12 @@ func LoggingMiddleware(next http.Handler) http.Handler {
 			"trace_id", obs.TraceIDOf(traceparent),
 			"method", r.Method,
 			"path", r.URL.Path,
-			"query", redactSignature(r.URL.RawQuery),
+			"query", r.URL.RawQuery,
 			"status", sw.status,
 			"duration_ms", time.Since(start).Milliseconds(),
 		}
 		slog.Info("request", append(attrs, fields.Attrs()...)...)
 	})
-}
-
-// redactSignature replaces a query that carries a signed URL's signature, on
-// any path, with a constant: another parameter's name or value could repeat
-// the signature, and the request may never have reached its route. It also
-// takes ";" as a separator and ignores spaces around a name, as a client might.
-func redactSignature(rawQuery string) string {
-	params := strings.FieldsFunc(rawQuery, func(char rune) bool { return char == '&' || char == ';' })
-	for _, param := range params {
-		name, _, _ := strings.Cut(param, "=")
-		if decoded, err := url.QueryUnescape(name); err == nil && strings.TrimSpace(decoded) == volumestore.SignatureParam {
-			return "REDACTED"
-		}
-	}
-	return rawQuery
 }
 
 // statusWriter wraps http.ResponseWriter to capture the status code for logging.

@@ -1,43 +1,11 @@
+// This file sets the process attributes of a command.
+
 package daemon
 
-import (
-	"fmt"
-	"os"
-	"syscall"
-)
+import "syscall"
 
-const (
-	sandboxUID = 1000
-	sandboxGID = 1000
-)
-
-func PrepareSandboxUser() error {
-	if os.Geteuid() != 0 {
-		return nil
-	}
-
-	if err := syscall.Setgroups(nil); err != nil {
-		return fmt.Errorf("setgroups: %w", err)
-	}
-	if err := syscall.Setgid(sandboxGID); err != nil {
-		return fmt.Errorf("setgid: %w", err)
-	}
-	if err := syscall.Setuid(sandboxUID); err != nil {
-		return fmt.Errorf("setuid: %w", err)
-	}
-	if err := os.Setenv("HOME", homeDirectory()); err != nil {
-		return fmt.Errorf("set HOME: %w", err)
-	}
-	return nil
-}
-
+// commandSysProcAttr puts a command in a process group of its own, so the
+// daemon can kill the command with every process it started.
 func commandSysProcAttr() *syscall.SysProcAttr {
-	attr := &syscall.SysProcAttr{Setpgid: true}
-	if os.Geteuid() == 0 {
-		attr.Credential = &syscall.Credential{
-			Uid: sandboxUID,
-			Gid: sandboxGID,
-		}
-	}
-	return attr
+	return &syscall.SysProcAttr{Setpgid: true}
 }

@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -31,9 +30,6 @@ const (
 
 	defaultMaxInflightPerSandbox = 256
 	defaultMaxExecTimeout        = 15 * time.Minute
-
-	defaultVolumeCacheMaxBytes = 20 << 30 // 20 GiB
-	defaultVolumeFetchTimeout  = 5 * time.Minute
 
 	defaultCodeCPUPercent  = 100
 	defaultCodeMaxMemoryMB = 1024
@@ -122,18 +118,6 @@ type Config struct {
 	// MaxExecTimeout is the largest timeout_ms an exec request may ask for
 	// (0 = no limit). Parsed from SANDBOX_RUNNER_MAX_EXEC_TIMEOUT.
 	MaxExecTimeout time.Duration
-
-	// VolumeCacheDir holds downloaded volume objects and is wiped at startup.
-	// Parsed from SANDBOX_RUNNER_VOLUME_CACHE_DIR (default <DataDir>/volume-cache).
-	VolumeCacheDir string
-
-	// VolumeCacheMaxBytes is the volume cache budget. Parsed from
-	// SANDBOX_RUNNER_VOLUME_CACHE_MAX_BYTES (default 20 GiB).
-	VolumeCacheMaxBytes int64
-
-	// VolumeFetchTimeout bounds one volume object download. Parsed from
-	// SANDBOX_RUNNER_VOLUME_FETCH_TIMEOUT (default 5m).
-	VolumeFetchTimeout time.Duration
 
 	// CodeSandboxesEnabled lets the runner create code sandboxes. Parsed from
 	// SANDBOX_RUNNER_CODE_SANDBOXES_ENABLED (default false). When false, the
@@ -239,8 +223,6 @@ func load(local bool) (*Config, error) {
 		LogLevel:              defaultLogLevel,
 		MaxInflightPerSandbox: defaultMaxInflightPerSandbox,
 		MaxExecTimeout:        defaultMaxExecTimeout,
-		VolumeCacheMaxBytes:   defaultVolumeCacheMaxBytes,
-		VolumeFetchTimeout:    defaultVolumeFetchTimeout,
 	}
 
 	if h, err := os.Hostname(); err == nil && h != "" {
@@ -281,21 +263,6 @@ func load(local bool) (*Config, error) {
 	}
 
 	envvar.String("SANDBOX_RUNNER_DATA_DIR", &cfg.DataDir)
-
-	// The volume cache checks the dir itself before wiping it, and refuses a
-	// relative one, so a relative data dir is resolved here.
-	cacheDir, err := filepath.Abs(filepath.Join(cfg.DataDir, "volume-cache"))
-	if err != nil {
-		return nil, fmt.Errorf("SANDBOX_RUNNER_DATA_DIR: %w", err)
-	}
-	cfg.VolumeCacheDir = cacheDir
-	envvar.String("SANDBOX_RUNNER_VOLUME_CACHE_DIR", &cfg.VolumeCacheDir)
-	if err := envvar.PositiveInt("SANDBOX_RUNNER_VOLUME_CACHE_MAX_BYTES", &cfg.VolumeCacheMaxBytes); err != nil {
-		return nil, err
-	}
-	if err := envvar.PositiveDuration("SANDBOX_RUNNER_VOLUME_FETCH_TIMEOUT", &cfg.VolumeFetchTimeout); err != nil {
-		return nil, err
-	}
 
 	if err := loadCode(cfg); err != nil {
 		return nil, err

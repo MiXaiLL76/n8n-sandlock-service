@@ -12,9 +12,7 @@ import (
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumes"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
-	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 const (
@@ -330,7 +328,7 @@ func TestSandboxHandlersRejectUnknownRoleWithoutMiddleware(t *testing.T) {
 
 	for name, h := range map[string]http.Handler{
 		"list":   handleListSandboxes(s),
-		"create": handleCreateSandbox(s, s, registry.New(45*time.Second), cfg, metrics.NewAPIRecorder(false), newTenantQuota(countTenantSandboxes(s)), volumes.NewAttacher(nil, nil, volume.KindTar)),
+		"create": handleCreateSandbox(s, s, registry.New(45*time.Second), cfg, metrics.NewAPIRecorder(false), newTenantQuota(countTenantSandboxes(s))),
 	} {
 		method := http.MethodGet
 		if name == "create" {

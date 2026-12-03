@@ -19,9 +19,7 @@ import (
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumes"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
-	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 func mintTenantKey(t *testing.T, router http.Handler, body string) createTenantResponse {
@@ -441,7 +439,7 @@ func TestCreateSandboxCountsUnclearSaveAsSaved(t *testing.T) {
 			hold, _, _ := q.reserve(tenantID, 2)
 			defer hold(false)
 
-			h := handleCreateSandbox(createErrStore{SandboxStore: s, save: tc.save, err: tc.err}, s, reg, idleSweepConfig(), metrics.NewAPIRecorder(false), q, volumes.NewAttacher(nil, nil, volume.KindTar))
+			h := handleCreateSandbox(createErrStore{SandboxStore: s, save: tc.save, err: tc.err}, s, reg, idleSweepConfig(), metrics.NewAPIRecorder(false), q)
 			req := httptest.NewRequest(http.MethodPost, "/sandboxes", nil)
 			req = req.WithContext(withAuthIdentity(req.Context(), authIdentity{Role: roleTenant, TenantID: tenantID}))
 			rr := httptest.NewRecorder()
