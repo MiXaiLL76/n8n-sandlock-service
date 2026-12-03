@@ -1,6 +1,6 @@
-// Package daemon is the HTTP server inside every sandbox. It runs as an ordinary
-// process in a Docker container and as PID 1 in a Firecracker microVM, and
-// authenticates nobody: only the runner can reach its port.
+// Package daemon is the HTTP server inside every sandbox. It runs as the first
+// process of the sandbox and authenticates nobody: it listens on a Unix socket
+// in a directory that only its own sandbox and the service can write.
 package daemon
 
 import (
@@ -10,16 +10,18 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/daemon/volumedrives"
-	"github.com/n8n-io/sandbox-service/internal/safetar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/daemon/volumedrives"
+	"github.com/mixaill76/n8n-sandlock-service/internal/safetar"
 )
 
 const (
@@ -108,6 +110,9 @@ func (h *Handler) Close() {
 
 // Run serves the daemon HTTP API until SIGTERM/SIGINT is received.
 func Run(listenAddr string, cfg ExecConfig) error {
+	if err := SetHome(cfg.Home, cfg.RewriteCommandHome); err != nil {
+		return err
+	}
 	h := NewHandler(cfg)
 	defer h.Close()
 
@@ -130,12 +135,44 @@ func Run(listenAddr string, cfg ExecConfig) error {
 		}
 	}()
 
-	slog.Info("daemon listening", "addr", listenAddr)
-	err := srv.ListenAndServe()
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+	listener, err := listen(listenAddr)
+	if err != nil {
 		return fmt.Errorf("listen %s: %w", listenAddr, err)
 	}
+	if cfg.Token != "" {
+		listener = newTokenListener(listener, cfg.Token)
+	}
+	slog.Info("daemon listening", "addr", listenAddr)
+	err = srv.Serve(listener)
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve %s: %w", listenAddr, err)
+	}
 	return nil
+}
+
+// UnixAddrPrefix marks a listen address that is the path of a Unix socket.
+const UnixAddrPrefix = "unix:"
+
+// listen opens a TCP listener, or a Unix socket for an address that starts
+// with UnixAddrPrefix. A socket file left by an earlier daemon is replaced.
+func listen(listenAddr string) (net.Listener, error) {
+	path, isUnix := strings.CutPrefix(listenAddr, UnixAddrPrefix)
+	if !isUnix {
+		return net.Listen("tcp", listenAddr)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	// Only the user of the service connects.
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	return listener, nil
 }
 
 // NewHandler exposes the in-sandbox HTTP API used by the service.

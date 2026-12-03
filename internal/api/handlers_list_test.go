@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/n8n-io/sandbox-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 )
 
 // Seeds one sandbox per owner (tenant A, tenant B, admin) and returns the

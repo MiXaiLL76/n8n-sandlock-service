@@ -17,8 +17,8 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/n8n-io/sandbox-service/internal/safetar"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/safetar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 type tarEntry struct {

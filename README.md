@@ -1,20 +1,25 @@
-# n8n Sandbox Service
+# n8n Sandlock Service
 
-Isolated, on-demand execution environments behind a REST API. Each sandbox is a container (Docker/Sysbox runner) or a Firecracker microVM, with a small HTTP daemon inside that runs commands and handles files. Runners register with a central API, which places sandboxes and proxies requests to them.
+Isolated, on-demand execution environments behind a REST API, in one container. Each sandbox is a process tree confined with [sandlock](https://github.com/multikernel/sandlock) (Landlock and seccomp), with a small HTTP daemon inside that runs commands and handles files. The service needs no container runtime, no root and no privileges.
+
+This is a fork of the [n8n Sandbox Service](https://github.com/n8n-io/n8n-sandbox-service). It keeps the client REST API and the TypeScript SDK. It has no Docker runner, no Firecracker runner, no Kubernetes chart and no Postgres store.
 
 ## Get started
 
 | I want to… | Read |
 | --- | --- |
-| Run it on a Linux host with Sysbox | [docs/quickstart-linux.md](docs/quickstart-linux.md) |
-| Run the Firecracker runner on a KVM host | [docs/quickstart-firecracker-linux.md](docs/quickstart-firecracker-linux.md) |
-| Develop on macOS | [docs/quickstart-macos.md](docs/quickstart-macos.md) |
-| Deploy to Kubernetes | [docs/quickstart-k8s.md](docs/quickstart-k8s.md) |
+| Run it on a Linux host | [docs/quickstart-linux.md](docs/quickstart-linux.md) |
+| Know how sandboxes are confined and what that does not cover | [docs/sandlock.md](docs/sandlock.md) |
 | Call the API | [docs/API.md](docs/API.md) · [TypeScript SDK](sdk/README.md) |
-| Build and test | [docs/development.md](docs/development.md) |
+| Build and test | [AGENTS.md](AGENTS.md) |
 
-The full index, including architecture, security model, configuration, operations and release process, is in [docs/README.md](docs/README.md).
+The full index is in [docs/README.md](docs/README.md).
+
+## Requirements
+
+- Linux on x86_64 with kernel 6.12 or newer (Landlock ABI 6).
+- Docker 24 or newer with Compose.
 
 ## License
 
-Source under the [Sustainable Use License](LICENSE.md). Files and directories with `.ee` in the name are under the [n8n Enterprise License](LICENSE_EE.md).
+Source under the [Sustainable Use License](LICENSE.md).

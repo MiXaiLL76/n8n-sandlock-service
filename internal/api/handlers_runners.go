@@ -9,10 +9,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/n8n-io/sandbox-service/internal/api/config"
-	"github.com/n8n-io/sandbox-service/internal/api/registry"
-	"github.com/n8n-io/sandbox-service/internal/api/runnerctl"
-	"github.com/n8n-io/sandbox-service/internal/obs"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/runnerctl"
+	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 )
 
 const runnerCordonTimeout = 10 * time.Second

@@ -18,8 +18,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/n8n-io/sandbox-service/internal/api/volumestore/storepb"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore/storepb"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 // fakeHelper serves VolumeStore from memory. It follows the proto, so it

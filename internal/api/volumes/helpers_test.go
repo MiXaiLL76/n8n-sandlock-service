@@ -19,13 +19,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/api/grpc/pb"
-	"github.com/n8n-io/sandbox-service/internal/api/registry"
-	"github.com/n8n-io/sandbox-service/internal/api/runnerctl"
-	"github.com/n8n-io/sandbox-service/internal/api/store"
-	"github.com/n8n-io/sandbox-service/internal/api/volumestore"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/grpc/pb"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/runnerctl"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 // tarEntry is one entry of a test tar.

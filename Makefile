@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-MODULE  := github.com/n8n-io/sandbox-service
+MODULE  := github.com/mixaill76/n8n-sandlock-service
 BINDIR  := bin
 
 # The gofmt of the Go that go.mod selects. The go command switches to that
@@ -13,9 +13,9 @@ SHELL_FILES := $(shell git ls-files '*.sh')
 # empty to check all code: make lint LINT_BASE=
 LINT_BASE ?= origin/main
 
-.PHONY: all daemon runner runner-docker runner-firecracker api test test-integration proto-volumestore clean docker docker-local docker-arm64 docker-amd64 docker-api-arm64 docker-api-amd64 docker-runner-arm64 docker-runner-amd64 docker-firecracker-runner-amd64 docker-sandbox-arm64 docker-sandbox-amd64 docker-code-sandbox-e2e-arm64 docker-code-sandbox-e2e-amd64 fmt fmt-check vet lint shell-fmt shell-fmt-check shell-lint check-shell-files playground up down smoke sdk sdk-install sdk-build sdk-typecheck sdk-test sdk-fmt sdk-fmt-check sdk-lint
+.PHONY: all daemon service test test-sandlock clean docker fmt fmt-check vet lint shell-fmt shell-fmt-check shell-lint check-shell-files playground up down smoke sdk sdk-install sdk-build sdk-typecheck sdk-test sdk-fmt sdk-fmt-check sdk-lint
 
-all: daemon runner api
+all: daemon service
 
 ## fmt: Format all Go files.
 fmt:
@@ -33,11 +33,12 @@ fmt-check:
 		exit 1; \
 	fi
 
+# GOOS=linux: the service runs on Linux only, and some packages do not build
+# for other systems.
 ## vet: Run go vet on all packages.
 vet:
-	go vet ./...
+	GOOS=linux go vet ./...
 
-# GOOS=linux: CI runs on Linux, and some packages have Linux-only files.
 ## lint: Run golangci-lint on Go code changed since LINT_BASE (default origin/main).
 lint:
 	GOOS=linux golangci-lint run $(if $(LINT_BASE),--new-from-merge-base='$(LINT_BASE)') ./...
@@ -60,100 +61,35 @@ check-shell-files:
 
 ## daemon: Build the sandbox daemon (static, Linux).
 daemon:
-	CGO_ENABLED=0 GOOS=linux go build -o $(BINDIR)/daemon ./cmd/daemon
+	CGO_ENABLED=0 GOOS=linux go build -o $(BINDIR)/sandbox-daemon ./cmd/daemon
 
-## runner: Build the runner services (Linux).
-runner: runner-docker runner-firecracker
-
-## runner-docker: Build the Docker/sysbox runner service (Linux).
-runner-docker:
-	GOOS=linux go build -o $(BINDIR)/runner-docker ./cmd/runner-docker
-
-## runner-firecracker: Build the Firecracker runner service (Linux).
-runner-firecracker:
-	GOOS=linux go build -o $(BINDIR)/runner-firecracker ./cmd/runner-firecracker.ee
-
-## api: Build the public API gateway server (Linux).
-api:
-	GOOS=linux go build -o $(BINDIR)/api ./cmd/api
+# Without the sandlock tag the binary builds on any machine but cannot start a
+# sandbox. The image builds it with the tag (see Dockerfile).
+## service: Build the service without sandlock support (Linux). For a compile check.
+service:
+	CGO_ENABLED=0 GOOS=linux go build -o $(BINDIR)/sandbox-service ./cmd/sandbox-service
 
 ## playground: Start the playground UI (http://localhost:5173).
 playground: sdk-install sdk-build
 	cd playground && npm install && npm start
 
-## test: Run all tests with the race detector.
+## test: Run all tests with the race detector. They start no sandbox.
 test:
 	go test -race ./...
 
-# -count=1: the test cache cannot see the database, so a cached pass would not
-# contact it at all.
-# -p 1: each package creates the schema on first use, and Postgres can fail two
-# concurrent CREATE TABLE IF NOT EXISTS for the same table.
-## test-integration: Run the Postgres store and registry tests (needs SANDBOX_TEST_POSTGRES_HOST, see docs/development.md).
-test-integration:
-	@if [ -z "$$SANDBOX_TEST_POSTGRES_HOST" ]; then \
-		echo "SANDBOX_TEST_POSTGRES_HOST is not set; the tests would all skip. See docs/development.md." >&2; \
-		exit 1; \
-	fi
-	go test -race -count=1 -tags integration -p 1 ./internal/api/store/ ./internal/api/registry/
-
-## proto-volumestore: Regenerate the volume store helper's gRPC code (needs protoc, protoc-gen-go and protoc-gen-go-grpc on PATH).
-proto-volumestore:
-	protoc -I proto --go_out=. --go_opt=module=$(MODULE) --go-grpc_out=. --go-grpc_opt=module=$(MODULE) volumestore/v1/volumestore.proto
+# Needs Linux with Landlock ABI 6, cgo, and libsandlock_ffi.so with its
+# pkg-config file under /usr/local (see Dockerfile).
+## test-sandlock: Run all tests with sandlock support, sandbox tests included.
+test-sandlock:
+	CGO_ENABLED=1 go test -race -tags sandlock ./...
 
 ## clean: Remove compiled binaries.
 clean:
 	rm -rf $(BINDIR)
 
-ARCH := $(shell uname -m | sed 's/aarch64/arm64/' | sed 's/x86_64/amd64/')
-
-## docker: Build API + runner images for linux/amd64.
-docker: docker-api-amd64 docker-runner-amd64 docker-firecracker-runner-amd64
-
-## docker-local: Build API, runner, and sandbox images for current architecture.
-docker-local: docker-api-$(ARCH) docker-runner-$(ARCH) docker-sandbox-$(ARCH)
-
-## docker-arm64: Build API, runner, and sandbox images for linux/arm64.
-docker-arm64: docker-api-arm64 docker-runner-arm64 docker-sandbox-arm64
-
-## docker-amd64: Build API, Docker runner, Firecracker runner, and sandbox images for linux/amd64.
-docker-amd64: docker-api-amd64 docker-runner-amd64 docker-firecracker-runner-amd64 docker-sandbox-amd64
-
-## docker-api-arm64: Build the API image for linux/arm64.
-docker-api-arm64:
-	docker buildx build -f Dockerfile.api --platform linux/arm64 -t n8n-sandbox-service-api:latest-arm64 --load .
-
-## docker-api-amd64: Build the API image for linux/amd64.
-docker-api-amd64:
-	docker buildx build -f Dockerfile.api --platform linux/amd64 -t n8n-sandbox-service-api:latest-amd64 --load .
-
-## docker-runner-arm64: Build the runner image for linux/arm64.
-docker-runner-arm64:
-	docker buildx build -f Dockerfile.runner-dind --platform linux/arm64 -t n8n-sandbox-service-runner-dind:latest-arm64 --load .
-
-## docker-runner-amd64: Build the runner image for linux/amd64.
-docker-runner-amd64:
-	docker buildx build -f Dockerfile.runner-dind --platform linux/amd64 -t n8n-sandbox-service-runner-dind:latest-amd64 --load .
-
-## docker-firecracker-runner-amd64: Build the Firecracker runner image for linux/amd64.
-docker-firecracker-runner-amd64:
-	docker buildx build -f Dockerfile.ee.runner-firecracker --platform linux/amd64 -t n8n-sandbox-service-runner-firecracker:latest-amd64 --load .
-
-## docker-sandbox-arm64: Build the sandbox image for linux/arm64.
-docker-sandbox-arm64:
-	docker buildx build -f Dockerfile.sandbox --platform linux/arm64 -t n8n-sandbox:latest-arm64 --load .
-
-## docker-sandbox-amd64: Build the sandbox image for linux/amd64.
-docker-sandbox-amd64:
-	docker buildx build -f Dockerfile.sandbox --platform linux/amd64 -t n8n-sandbox:latest-amd64 --load .
-
-## docker-code-sandbox-e2e-arm64: Build the e2e-only code sandbox image for linux/arm64. It is not published.
-docker-code-sandbox-e2e-arm64:
-	docker buildx build -f e2e/code-runtime/Dockerfile --platform linux/arm64 -t n8n-code-sandbox-e2e:latest-arm64 --load .
-
-## docker-code-sandbox-e2e-amd64: Build the e2e-only code sandbox image for linux/amd64. It is not published.
-docker-code-sandbox-e2e-amd64:
-	docker buildx build -f e2e/code-runtime/Dockerfile --platform linux/amd64 -t n8n-code-sandbox-e2e:latest-amd64 --load .
+## docker: Build the service image for linux/amd64.
+docker:
+	docker buildx build --platform linux/amd64 -t n8n-sandlock-service:latest --load .
 
 ## sdk: Install, build, typecheck, and test the SDK.
 sdk: sdk-install sdk-build sdk-typecheck sdk-test
@@ -186,14 +122,16 @@ sdk-fmt-check:
 sdk-lint:
 	cd sdk && pnpm lint
 
-## up: Bootstrap local .tls/ if needed, build images, start Compose (mTLS required).
+# The local stack uses the API key "test", which scripts/smoke-local-sandbox.sh
+# expects.
+## up: Build the image and start the service with Compose.
 up:
-	./scripts/run-locally.sh
+	SANDBOX_API_KEYS=$${SANDBOX_API_KEYS:-test} docker compose up -d --build
 
-## down: Stop and remove all local Compose services (same compose files as make up).
+## down: Stop and remove the Compose service. The data volume stays.
 down:
-	bash scripts/docker-compose-local.sh down
+	SANDBOX_API_KEYS=$${SANDBOX_API_KEYS:-test} docker compose down
 
-## smoke: Core API smoke test against local compose (create, exec, clock, DNS, HTTPS, files, bulk upload, egress public/none, shared volume if the service has them).
+## smoke: Core API smoke test against the local Compose service.
 smoke:
 	sh scripts/smoke-local-sandbox.sh

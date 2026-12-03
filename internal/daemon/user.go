@@ -7,9 +7,8 @@ import (
 )
 
 const (
-	sandboxUID  = 1000
-	sandboxGID  = 1000
-	sandboxHome = "/home/user"
+	sandboxUID = 1000
+	sandboxGID = 1000
 )
 
 func PrepareSandboxUser() error {
@@ -26,7 +25,7 @@ func PrepareSandboxUser() error {
 	if err := syscall.Setuid(sandboxUID); err != nil {
 		return fmt.Errorf("setuid: %w", err)
 	}
-	if err := os.Setenv("HOME", sandboxHome); err != nil {
+	if err := os.Setenv("HOME", homeDirectory()); err != nil {
 		return fmt.Errorf("set HOME: %w", err)
 	}
 	return nil

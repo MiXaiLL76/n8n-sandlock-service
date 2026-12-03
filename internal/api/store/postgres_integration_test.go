@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/n8n-io/sandbox-service/internal/api/config"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
 )
 
 func testPostgresConfig(t *testing.T) config.PostgresConfig {

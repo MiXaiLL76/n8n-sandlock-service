@@ -1,1 +1,15 @@
 .context
+.git
+.github
+.tls
+bin
+dist
+docs
+e2e
+node_modules
+**/node_modules
+playground
+sdk
+sandlock.zip
+feat_sandlock.md
+feat_sandlock_testing.md

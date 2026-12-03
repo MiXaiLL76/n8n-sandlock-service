@@ -6,7 +6,7 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
-	"github.com/n8n-io/sandbox-service/internal/obs"
+	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 )
 
 func TestWithCallMetadataForwardsTrace(t *testing.T) {

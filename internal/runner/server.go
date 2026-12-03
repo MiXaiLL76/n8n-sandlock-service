@@ -8,10 +8,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/limits"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	"github.com/n8n-io/sandbox-service/internal/runner/config"
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
+	"github.com/mixaill76/n8n-sandlock-service/internal/limits"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/runner/config"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
 // NewRouter creates the HTTP handler for sandbox operations. If rec is
@@ -81,7 +81,10 @@ func NewRouter(rt runnerruntime.Runtime, cfg *config.Config, rec *metrics.Runner
 	if rec.Enabled() {
 		handler = metrics.HTTPMiddleware(rec)(handler)
 	}
-	handler = AuthMiddleware(cfg.APIKeys)(handler)
+	// A local runner has no listener: only the API of the process calls it.
+	if !cfg.Local {
+		handler = AuthMiddleware(cfg.APIKeys)(handler)
+	}
 	handler = publicPaths.RejectOtherMethods(handler)
 	handler = LoggingMiddleware(handler)
 	handler = RecoveryMiddleware(handler)

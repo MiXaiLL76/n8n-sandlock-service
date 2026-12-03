@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/api/volumestore"
-	"github.com/n8n-io/sandbox-service/internal/codetask"
-	"github.com/n8n-io/sandbox-service/internal/envvar"
-	"github.com/n8n-io/sandbox-service/internal/logging"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore"
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
+	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/logging"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 const (
@@ -119,6 +119,10 @@ type APIConfig struct {
 
 	// RegistrationToken is the shared secret runners present as Bearer token on the gRPC stream.
 	RegistrationToken string
+
+	// LocalRunner is set when the runner is in the process of the API. No
+	// runner registers over the network then.
+	LocalRunner bool
 
 	// MaxFileBytes is the maximum size of file upload requests accepted by API.
 	MaxFileBytes int64
@@ -263,7 +267,18 @@ type APIConfig struct {
 
 // LoadAPI reads API gateway configuration from environment variables.
 func LoadAPI() (*APIConfig, error) {
+	return loadAPI(false)
+}
+
+// LoadLocalAPI is LoadAPI for an API whose runner is in the same process. It
+// needs no registration token and no TLS material.
+func LoadLocalAPI() (*APIConfig, error) {
+	return loadAPI(true)
+}
+
+func loadAPI(localRunner bool) (*APIConfig, error) {
 	cfg := &APIConfig{
+		LocalRunner:           localRunner,
 		ListenAddr:            defaultListenAddr,
 		GRPCListenAddr:        defaultGRPCListenAddr,
 		MaxFileBytes:          defaultMaxFileBytes,
@@ -357,7 +372,7 @@ func LoadAPI() (*APIConfig, error) {
 	}
 
 	cfg.RegistrationToken = envvar.Get("SANDBOX_API_RUNNER_REGISTRATION_TOKEN")
-	if cfg.RegistrationToken == "" {
+	if cfg.RegistrationToken == "" && !localRunner {
 		return nil, fmt.Errorf("SANDBOX_API_RUNNER_REGISTRATION_TOKEN must be set")
 	}
 
@@ -417,7 +432,7 @@ func LoadAPI() (*APIConfig, error) {
 	if cfg.GRPCClientCAFile != "" {
 		tlsN++
 	}
-	if tlsN != 3 {
+	if tlsN != 3 && !localRunner {
 		return nil, fmt.Errorf("SANDBOX_API_GRPC_TLS_CERT_FILE, SANDBOX_API_GRPC_TLS_KEY_FILE, and SANDBOX_API_GRPC_TLS_CLIENT_CA_FILE are required for runner-registry mTLS")
 	}
 
@@ -436,7 +451,7 @@ func LoadAPI() (*APIConfig, error) {
 	if cfg.RunnerControlGRPCClientKeyFile != "" {
 		ctlN++
 	}
-	if ctlN != 3 {
+	if ctlN != 3 && !localRunner {
 		return nil, fmt.Errorf("SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_CA_FILE, SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_CERT_FILE, and SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_KEY_FILE are required for control-plane mTLS")
 	}
 

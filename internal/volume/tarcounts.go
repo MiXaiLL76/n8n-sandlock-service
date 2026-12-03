@@ -3,7 +3,7 @@ package volume
 import (
 	"fmt"
 
-	"github.com/n8n-io/sandbox-service/internal/safetar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/safetar"
 )
 
 // Bounds on a volume tar's length and counts that keep sizing arithmetic from

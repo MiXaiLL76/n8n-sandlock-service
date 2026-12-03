@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/daemon/volumebuild"
+	"github.com/mixaill76/n8n-sandlock-service/internal/daemon/volumebuild"
 )
 
 // CreateBudget is how long a runtime may spend on CreateSandbox. It is part of

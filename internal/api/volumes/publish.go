@@ -11,10 +11,10 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/api/store"
-	"github.com/n8n-io/sandbox-service/internal/api/volumestore"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 // PublishRequest is one PUT of a shared volume.

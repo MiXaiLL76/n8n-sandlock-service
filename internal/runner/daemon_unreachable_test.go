@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	"github.com/n8n-io/sandbox-service/internal/obs"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 )
 
 // Both 503 paths used to drop the transport error, leaving a client's "daemon

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/n8n-io/sandbox-service/internal/safetar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/safetar"
 )
 
 func TestTarCountsValidate(t *testing.T) {

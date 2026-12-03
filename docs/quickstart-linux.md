@@ -1,51 +1,61 @@
 # Quickstart: Linux
 
-Deploy the API and a Docker runner on one Linux host, with [sysbox-runc](https://github.com/nestybox/sysbox) providing unprivileged Docker-in-Docker for the runner.
+Run the whole service as one container on a Linux host.
 
 ## Prerequisites
 
-- Docker >= 24.
-- A distribution sysbox supports: Ubuntu 18–24 or Debian 10–11 on amd64/arm64 with kernel > 5.19; other distributions need sysbox built from source (see the [compatibility matrix](https://github.com/nestybox/sysbox/blob/master/docs/distro-compat.md)).
-- Not an immutable-rootfs distribution (Talos, Bottlerocket, Flatcar, Fedora CoreOS): sysbox must write to the node filesystem. On Kubernetes, use the chart's [privileged isolation](quickstart-k8s.md#immutable-rootfs-distributions-privileged-isolation) there.
+- Linux on x86_64 with kernel 6.12 or newer. Landlock must be in the active security modules:
 
-## Install sysbox
+  ```bash
+  cat /sys/kernel/security/lsm    # the list must contain "landlock"
+  uname -r
+  ```
 
-The setup script installs sysbox v0.7.1 (v0.7.0 is also supported):
+- Docker 24 or newer with Compose.
 
-```bash
-curl -fsSL -o setup-sysbox.sh https://raw.githubusercontent.com/n8n-io/n8n-sandbox-service/refs/heads/main/scripts/setup-sysbox.sh
-chmod +x setup-sysbox.sh
-./setup-sysbox.sh --dry-run   # check prerequisites only
-./setup-sysbox.sh
-docker info --format '{{json .Runtimes}}' | jq '.["sysbox-runc"]'   # verify
-```
+The service needs no privileged container, no extra container runtime and no access to the Docker socket.
 
-## Start the services
+## Start the service
 
 ```bash
-curl -fsSL -o compose.yaml https://raw.githubusercontent.com/n8n-io/n8n-sandbox-service/refs/heads/main/docs/examples/compose.linux.yaml
-curl -fsSL -o .env.example https://raw.githubusercontent.com/n8n-io/n8n-sandbox-service/refs/heads/main/docs/examples/.env.example
-cp .env.example .env    # then replace the placeholder values
-docker compose up -d
+git clone https://github.com/MiXaiLL76/n8n-sandlock-service.git
+cd n8n-sandlock-service
+export SANDBOX_API_KEYS="$(openssl rand -hex 32)"
+docker compose up -d --build
 curl http://localhost:8080/healthz
 ```
 
-On first run the `tls-init` container generates a private CA and leaf certificates into `.tls/`; later runs reuse them. Delete `.tls/` and restart to regenerate. All other settings are in [configuration.md](configuration.md).
+The first build downloads the sandlock library, Node and the packages of the sandbox home, and takes some minutes.
 
-## Certificates
+If the host cannot confine sandboxes, the container exits at startup and its log names the reason:
 
-The API and runners talk mTLS on both gRPC and HTTP. `tls-init` issues four leaf certificates into per-service directories, so each container mounts only its own material:
+```bash
+docker compose logs sandbox-service
+```
 
-| File | Role | Used by |
-| --- | --- | --- |
-| `.tls/api/grpc-server.*` | Registration gRPC server | API, listens on :9090 |
-| `.tls/api/control-grpc-api-client.*` | SandboxControl client | API, dials runner :9091 and :8080 |
-| `.tls/runner/grpc-client.*` | Registration gRPC client | Runner, dials API :9090 |
-| `.tls/runner/control-grpc-server.*` | SandboxControl server | Runner, serves :9091 and HTTPS :8080 |
+## Try it
 
-The runner's HTTP listener reuses the SandboxControl pair, so the host in `SANDBOX_RUNNER_HTTP_BASE_URL` must be one of that certificate's SANs. The role-to-env-var mapping is in [cert-manager-k8s.md](cert-manager-k8s.md).
+```bash
+API=http://localhost:8080
+ID=$(curl -s -X POST "$API/sandboxes" -H "X-Api-Key: $SANDBOX_API_KEYS" -H 'Content-Type: application/json' -d '{}' | sed 's/.*"id":"\([^"]*\)".*/\1/')
+curl -s -X POST "$API/sandboxes/$ID/executions" -H "X-Api-Key: $SANDBOX_API_KEYS" \
+  -H 'Content-Type: application/json' -d '{"command":"python3 --version && node --version"}'
+curl -s -X DELETE "$API/sandboxes/$ID" -H "X-Api-Key: $SANDBOX_API_KEYS"
+```
+
+## Data
+
+The volume `sandbox-data` at `/var/lib/sandbox` holds the database (`api.db`) and one directory for each sandbox (`sandboxes/<id>`). The files of a sandbox stay when the container restarts. Its processes do not: the next request starts the sandbox again.
+
+## Limits of the container
+
+`compose.yaml` sets a memory limit and a process limit for the container. They cap the service and all sandboxes together. Set `SANDBOX_MEMORY_LIMIT` and `SANDBOX_PIDS_LIMIT` to change them. The limits of one sandbox are in [sandlock.md](sandlock.md#limits).
+
+## TLS
+
+The service listens on plain HTTP. Put a reverse proxy with TLS in front of it when clients are not on the same host.
 
 ## Next steps
 
-- [Configuration](configuration.md) — tune API, runner and daemon
-- [Development guide](development.md) — build from source, run tests, use the playground
+- [Sandlock runtime](sandlock.md) — confinement, configuration and what is not covered
+- [REST API](API.md)

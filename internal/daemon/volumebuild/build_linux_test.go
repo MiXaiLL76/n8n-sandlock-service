@@ -17,8 +17,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/n8n-io/sandbox-service/internal/safetar"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/safetar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 // These tests build real images. They need root and loop devices, which a

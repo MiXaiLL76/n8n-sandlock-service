@@ -408,21 +408,23 @@ pipes, redirects, etc.) work consistently.
 
 `env` accepts an object of key-value pairs: `{"KEY": "VALUE"}`.
 
-**Sandbox environment.** A command starts with `HOME=/home/user` and this `PATH`:
+**Sandbox environment.** A command starts with `HOME` set to the home of the sandbox and this `PATH`:
 
 ```
-/home/user/venv/bin:/home/user/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+$HOME/venv/bin:$HOME/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ```
 
 `env` layers on top, so a supplied `PATH` replaces this one.
 
+**Home directory.** Requests can name the home as `/home/user`: the service maps that prefix to the real home in file paths, in `workdir`, in `env` values and in the text of a command. The output of a command shows the real path, and a path that a program builds itself is not mapped, so use `$HOME` or `~` there. A path outside the home and the system directories gives a permission error. Details: [sandlock.md](sandlock.md#the-home-directory).
+
 A sandbox has no root and no `sudo`, so `apt-get` does not work. Install packages
-unprivileged instead. Each command below writes only under `/home/user`:
+unprivileged instead. Each command below writes only under the home:
 
 | To install | Run |
 | --- | --- |
-| A PyPI package | `pip install <name>` — `python3` and `pip` come from the virtual environment at `/home/user/venv` |
-| A global npm package | `npm install -g <name>` — writes to `/home/user/.npm-global`, whose `bin` is on `PATH` |
+| A PyPI package | `pip install <name>` — `python3` and `pip` come from the virtual environment at `$HOME/venv` |
+| A global npm package | `npm install -g <name>` — writes to `$HOME/.npm-global`, whose `bin` is on `PATH` |
 | A project npm package | `npm install <name>` in the project directory |
 
 The image carries a C and C++ compiler, `make` and the Python headers, so a

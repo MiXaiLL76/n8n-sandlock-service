@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/api/store"
-	"github.com/n8n-io/sandbox-service/internal/api/volumestore"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 // stateOf returns the state of the row id, or "" when it is gone. Failed and

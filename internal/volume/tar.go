@@ -1,6 +1,6 @@
 package volume
 
-import "github.com/n8n-io/sandbox-service/internal/safetar"
+import "github.com/mixaill76/n8n-sandlock-service/internal/safetar"
 
 // maxTarPathBytes is the longest path Linux takes in one system call.
 const maxTarPathBytes = 4095

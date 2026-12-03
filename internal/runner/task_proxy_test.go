@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/codetask"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	"github.com/n8n-io/sandbox-service/internal/runner/config"
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/runner/config"
 )
 
 const taskTestContentType = "multipart/form-data; boundary=b"

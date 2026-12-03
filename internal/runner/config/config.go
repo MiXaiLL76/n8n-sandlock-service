@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/codetask"
-	"github.com/n8n-io/sandbox-service/internal/daemon"
-	"github.com/n8n-io/sandbox-service/internal/envvar"
-	"github.com/n8n-io/sandbox-service/internal/logging"
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
+	"github.com/mixaill76/n8n-sandlock-service/internal/daemon"
+	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/logging"
 )
 
 const (
@@ -41,6 +41,11 @@ const (
 
 // Config holds shared runner configuration parsed from environment variables.
 type Config struct {
+	// Local is set when the runner is in the process of the API. Its HTTP
+	// handler and control calls then come from the API alone, over no
+	// network, and need no authentication.
+	Local bool
+
 	// APIKeys is the set of valid API keys for authenticating requests.
 	// Parsed from SANDBOX_RUNNER_API_KEYS (comma-separated).
 	APIKeys map[string]struct{}
@@ -213,7 +218,18 @@ func loadCode(cfg *Config) error {
 // Load reads configuration from environment variables and returns a Config.
 // It returns an error if any required variable is missing or malformed.
 func Load() (*Config, error) {
+	return load(false)
+}
+
+// LoadLocal is Load for a runner in the process of the API. It needs no API
+// keys, no registration settings and no TLS material.
+func LoadLocal() (*Config, error) {
+	return load(true)
+}
+
+func load(local bool) (*Config, error) {
 	cfg := &Config{
+		Local:                 local,
 		MaxFileBytes:          defaultMaxFileBytes,
 		MaxTaskInputBytes:     codetask.DefaultMaxInputBytes,
 		DataDir:               defaultDataDir,
@@ -240,9 +256,9 @@ func Load() (*Config, error) {
 		cfg.LogLevel = lvl
 	}
 
-	// SANDBOX_RUNNER_API_KEYS (required)
+	// SANDBOX_RUNNER_API_KEYS (required, but not for a local runner)
 	rawKeys := envvar.Get("SANDBOX_RUNNER_API_KEYS")
-	if rawKeys == "" {
+	if rawKeys == "" && !local {
 		return nil, fmt.Errorf("SANDBOX_RUNNER_API_KEYS must be set")
 	}
 	cfg.APIKeys = make(map[string]struct{})
@@ -252,7 +268,7 @@ func Load() (*Config, error) {
 			cfg.APIKeys[k] = struct{}{}
 		}
 	}
-	if len(cfg.APIKeys) == 0 {
+	if len(cfg.APIKeys) == 0 && !local {
 		return nil, fmt.Errorf("SANDBOX_RUNNER_API_KEYS contains no valid keys")
 	}
 
@@ -316,6 +332,9 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	cfg.CapacityTotalSet = envvar.Get("SANDBOX_RUNNER_CAPACITY_TOTAL") != ""
+	if local {
+		return cfg, nil
+	}
 
 	cfg.GRPCServerCAFile = envvar.Get("SANDBOX_RUNNER_REGISTRATION_GRPC_CA_FILE")
 	cfg.GRPCClientCertFile = envvar.Get("SANDBOX_RUNNER_REGISTRATION_GRPC_CERT_FILE")

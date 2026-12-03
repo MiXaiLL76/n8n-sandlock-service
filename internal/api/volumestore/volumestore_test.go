@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 const testTenant = "0b6f3a52-7c1e-4d2a-9f3b-5e8d1c2a4b6f"

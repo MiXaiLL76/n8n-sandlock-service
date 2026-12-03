@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/api/config"
-	"github.com/n8n-io/sandbox-service/internal/api/grpc/pb"
-	"github.com/n8n-io/sandbox-service/internal/api/registry"
-	"github.com/n8n-io/sandbox-service/internal/api/runnerctl"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	"github.com/n8n-io/sandbox-service/internal/obs"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/grpc/pb"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/runnerctl"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 )
 
 // Bounds on placing one create: how many runners it may try, and how long after

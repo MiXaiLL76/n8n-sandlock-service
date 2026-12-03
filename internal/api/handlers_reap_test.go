@@ -9,14 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/api/config"
-	"github.com/n8n-io/sandbox-service/internal/api/registry"
-	"github.com/n8n-io/sandbox-service/internal/api/store"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	runnerhttp "github.com/n8n-io/sandbox-service/internal/runner"
-	runnerconfig "github.com/n8n-io/sandbox-service/internal/runner/config"
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
-	"github.com/n8n-io/sandbox-service/internal/sandboxproxy"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	runnerhttp "github.com/mixaill76/n8n-sandlock-service/internal/runner"
+	runnerconfig "github.com/mixaill76/n8n-sandlock-service/internal/runner/config"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
+	"github.com/mixaill76/n8n-sandlock-service/internal/sandboxproxy"
 )
 
 func TestSandboxProxyReapsStoreOnRunnerSandboxGone(t *testing.T) {

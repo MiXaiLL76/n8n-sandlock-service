@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/n8n-io/sandbox-service/internal/safetar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/safetar"
 )
 
 var errFileTooLarge = errors.New("file_write: data exceeds limit")
@@ -23,9 +23,10 @@ type fileOpError struct {
 
 func (e *fileOpError) Error() string { return e.msg }
 
-// resolvePath resolves path from the sandbox filesystem root.
+// resolvePath resolves path from the sandbox filesystem root and maps the
+// contract home to the real home of the sandbox.
 func resolvePath(path string) string {
-	return filepath.Join("/", filepath.Clean("/"+path))
+	return toRealPath(filepath.Join("/", filepath.Clean("/"+path)))
 }
 
 // fileListEntryInfo resolves symlink targets so HandleFileList matches

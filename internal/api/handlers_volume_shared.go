@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/api/store"
-	"github.com/n8n-io/sandbox-service/internal/api/volumes"
-	"github.com/n8n-io/sandbox-service/internal/obs"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumes"
+	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 // Reasons of the shared volume routes' errors.
@@ -51,6 +51,14 @@ type RouterOption func(*routerOptions)
 
 type routerOptions struct {
 	sharedVolumes *volumes.Service
+	// runnerTransport, when set, carries the proxied requests to runners.
+	runnerTransport http.RoundTripper
+}
+
+// WithRunnerTransport makes the router reach runners through transport and
+// not over mTLS. It is for a runner in the same process.
+func WithRunnerTransport(transport http.RoundTripper) RouterOption {
+	return func(options *routerOptions) { options.runnerTransport = transport }
 }
 
 // WithSharedVolumes serves the shared volume routes from svc. Without it, or

@@ -17,16 +17,16 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/google/uuid"
-	"github.com/n8n-io/sandbox-service/internal/api/config"
-	"github.com/n8n-io/sandbox-service/internal/api/registry"
-	"github.com/n8n-io/sandbox-service/internal/api/runnerctl"
-	"github.com/n8n-io/sandbox-service/internal/api/store"
-	"github.com/n8n-io/sandbox-service/internal/api/volumes"
-	"github.com/n8n-io/sandbox-service/internal/grpctls"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	"github.com/n8n-io/sandbox-service/internal/obs"
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
-	"github.com/n8n-io/sandbox-service/internal/sandboxproxy"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/runnerctl"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumes"
+	"github.com/mixaill76/n8n-sandlock-service/internal/grpctls"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
+	"github.com/mixaill76/n8n-sandlock-service/internal/sandboxproxy"
 )
 
 // generalSandboxStore is the store of the general sandbox routes.
@@ -139,7 +139,7 @@ func sandboxProxyHandler(s generalSandboxStore, reg registry.RunnerRegistry, cfg
 				return
 			}
 
-			u, ok := runnerTarget(w, rec)
+			u, ok := runnerTarget(w, rec, cfg.LocalRunner)
 			if !ok {
 				return
 			}
@@ -154,7 +154,10 @@ func sandboxProxyHandler(s generalSandboxStore, reg registry.RunnerRegistry, cfg
 
 // runnerTarget returns the base URL of rec's runner. When there is none to
 // proxy to, it answers 502 and returns false.
-func runnerTarget(w http.ResponseWriter, rec *store.SandboxRecord) (*url.URL, bool) {
+//
+// A local runner is in the process of the API and has no TLS: its requests
+// leave no socket, so its base URL is http.
+func runnerTarget(w http.ResponseWriter, rec *store.SandboxRecord, localRunner bool) (*url.URL, bool) {
 	if rec.RunnerHTTPBase == "" {
 		writeError(w, http.StatusBadGateway, "sandbox has no runner routing information")
 		return nil, false
@@ -165,7 +168,11 @@ func runnerTarget(w http.ResponseWriter, rec *store.SandboxRecord) (*url.URL, bo
 	// the runner API key in the clear, because Transport.TLSClientConfig
 	// applies only to https URLs.
 	u, err := url.Parse(strings.TrimRight(rec.RunnerHTTPBase, "/"))
-	if err != nil || !strings.EqualFold(u.Scheme, "https") {
+	wantScheme := "https"
+	if localRunner {
+		wantScheme = "http"
+	}
+	if err != nil || !strings.EqualFold(u.Scheme, wantScheme) {
 		writeError(w, http.StatusBadGateway, "sandbox runner is not reachable over https")
 		return nil, false
 	}

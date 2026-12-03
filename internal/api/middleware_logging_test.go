@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/n8n-io/sandbox-service/internal/obs"
+	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 )
 
 // captureLogs redirects the default logger into a buffer for the duration of

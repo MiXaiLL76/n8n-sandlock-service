@@ -13,11 +13,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/n8n-io/sandbox-service/internal/api/config"
-	"github.com/n8n-io/sandbox-service/internal/api/registry"
-	"github.com/n8n-io/sandbox-service/internal/api/runnerctl"
-	"github.com/n8n-io/sandbox-service/internal/api/store"
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/runnerctl"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
 // runnerLifecycleBudget bounds each sweeper RPC: the runner's own budget plus a

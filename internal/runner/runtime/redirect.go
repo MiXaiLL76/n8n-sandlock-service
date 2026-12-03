@@ -1,6 +1,20 @@
+// This file holds what every runner client that talks to a sandbox daemon
+// shares.
+
 package runtime
 
-import "net/http"
+import (
+	"context"
+	"net"
+	"net/http"
+)
+
+// UseDaemonDialer makes every runner client connect to daemons with dial. A
+// runtime whose daemons do not listen on TCP sets it one time, before the
+// runner serves.
+func UseDaemonDialer(dial func(ctx context.Context, network, address string) (net.Conn, error)) {
+	NoProxyTransport.DialContext = dial
+}
 
 // RefuseRedirect is the CheckRedirect of every runner client that talks to a
 // sandbox daemon. The daemon runs inside the sandbox, so its answers are

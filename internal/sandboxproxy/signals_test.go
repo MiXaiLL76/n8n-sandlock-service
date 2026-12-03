@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
 func TestRunnerReportsSandboxGoneHeader(t *testing.T) {

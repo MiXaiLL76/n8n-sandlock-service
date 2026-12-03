@@ -9,7 +9,7 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 )
 
 // sweepBatchRows is how many rows a sweep reads at a time. 1000 rows are less

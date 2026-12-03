@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/n8n-io/sandbox-service/internal/sandboxproxy"
+	"github.com/mixaill76/n8n-sandlock-service/internal/sandboxproxy"
 )
 
 // CORSMiddleware allows all origins.

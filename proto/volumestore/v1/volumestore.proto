@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package volumestore.v1;
 
-option go_package = "github.com/n8n-io/sandbox-service/internal/api/volumestore/storepb;storepb";
+option go_package = "github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore/storepb;storepb";
 
 // VolumeStore keeps the objects behind read-only sandbox volumes. A store
 // helper next to the API serves it on a Unix socket and holds the storage

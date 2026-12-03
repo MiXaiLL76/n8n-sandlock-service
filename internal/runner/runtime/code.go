@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/n8n-io/sandbox-service/internal/codetask"
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 )
 
 // ErrCodeSandboxesUnsupported is returned when CreateSandbox refuses a code

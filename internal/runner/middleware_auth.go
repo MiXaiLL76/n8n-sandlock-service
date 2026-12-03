@@ -4,8 +4,8 @@ import (
 	"crypto/subtle"
 	"net/http"
 
-	"github.com/n8n-io/sandbox-service/internal/grpctls"
-	"github.com/n8n-io/sandbox-service/internal/probes"
+	"github.com/mixaill76/n8n-sandlock-service/internal/grpctls"
+	"github.com/mixaill76/n8n-sandlock-service/internal/probes"
 )
 
 // publicPaths skip auth and the access log.

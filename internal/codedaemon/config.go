@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/envvar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
 )
 
 const (

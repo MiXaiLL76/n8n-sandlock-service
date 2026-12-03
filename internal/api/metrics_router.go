@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/n8n-io/sandbox-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 )
 
 // NewMetricsRouter returns the handler for the dedicated Prometheus listener,

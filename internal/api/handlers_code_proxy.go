@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/api/config"
-	"github.com/n8n-io/sandbox-service/internal/codetask"
-	"github.com/n8n-io/sandbox-service/internal/obs"
-	"github.com/n8n-io/sandbox-service/internal/sandboxproxy"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
+	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
+	"github.com/mixaill76/n8n-sandlock-service/internal/sandboxproxy"
 )
 
 // codeProxyRoute says how codeSandboxProxyHandler treats a route.
@@ -55,7 +55,7 @@ func codeSandboxProxyHandler(s codeSandboxStore, cfg *config.APIConfig, transpor
 			fields := obs.FieldsFrom(r.Context())
 			fields.Add("sandbox_id", id, "runner_id", rec.RunnerID)
 
-			u, ok := runnerTarget(w, rec)
+			u, ok := runnerTarget(w, rec, cfg.LocalRunner)
 			if !ok {
 				return
 			}

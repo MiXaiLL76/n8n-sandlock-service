@@ -8,14 +8,14 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
-	"github.com/n8n-io/sandbox-service/internal/api/config"
-	"github.com/n8n-io/sandbox-service/internal/api/registry"
-	"github.com/n8n-io/sandbox-service/internal/api/store"
-	"github.com/n8n-io/sandbox-service/internal/api/volumes"
-	"github.com/n8n-io/sandbox-service/internal/codetask"
-	"github.com/n8n-io/sandbox-service/internal/limits"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumes"
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
+	"github.com/mixaill76/n8n-sandlock-service/internal/limits"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 // NewGatewayRouter creates the public API gateway that manages state and
@@ -31,9 +31,12 @@ func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.
 	for _, opt := range opts {
 		opt(&options)
 	}
-	runnerTransport, err := newRunnerTransport(cfg)
-	if err != nil {
-		return nil, err
+	runnerTransport := options.runnerTransport
+	if runnerTransport == nil {
+		var err error
+		if runnerTransport, err = newRunnerTransport(cfg); err != nil {
+			return nil, err
+		}
 	}
 	quota := newTenantQuota(countTenantSandboxes(s))
 	sandboxProxy := sandboxProxyHandler(s, reg, cfg, runnerTransport, activity, rec)

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"runtime/debug"
 
-	"github.com/n8n-io/sandbox-service/internal/daemon/volumedrives"
+	"github.com/mixaill76/n8n-sandlock-service/internal/daemon/volumedrives"
 )
 
 // mountVolumes serves POST /volumes/mount. In a daemon started as root, the

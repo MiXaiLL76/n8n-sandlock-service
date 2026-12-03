@@ -9,9 +9,9 @@ import (
 	"path"
 	"strings"
 
-	"github.com/n8n-io/sandbox-service/internal/api/store"
-	"github.com/n8n-io/sandbox-service/internal/obs"
-	"github.com/n8n-io/sandbox-service/internal/probes"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
+	"github.com/mixaill76/n8n-sandlock-service/internal/probes"
 )
 
 type authRole string

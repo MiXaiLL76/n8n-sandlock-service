@@ -12,12 +12,12 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/n8n-io/sandbox-service/internal/api/registry"
-	"github.com/n8n-io/sandbox-service/internal/api/store"
-	"github.com/n8n-io/sandbox-service/internal/api/volumes"
-	"github.com/n8n-io/sandbox-service/internal/api/volumestore"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumes"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
 // failableReadURLs is a volume store whose read URLs fail while fail is set.

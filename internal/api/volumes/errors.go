@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 // Errors of the shared volume operations. The messages of ErrTooLarge and

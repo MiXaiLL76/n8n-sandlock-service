@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package runner.v1;
 
-option go_package = "github.com/n8n-io/sandbox-service/internal/api/grpc/pb;pb";
+option go_package = "github.com/mixaill76/n8n-sandlock-service/internal/api/grpc/pb;pb";
 
 service RunnerRegistry {
   rpc Connect(stream RunnerHeartbeat) returns (stream ControlMessage);

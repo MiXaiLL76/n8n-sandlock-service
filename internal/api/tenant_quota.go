@@ -4,7 +4,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/n8n-io/sandbox-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 )
 
 // countTenantSandboxes counts a tenant's sandboxes of every kind, which share

@@ -6,10 +6,10 @@ import (
 
 	"google.golang.org/grpc/metadata"
 
-	"github.com/n8n-io/sandbox-service/internal/api/grpc/pb"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	"github.com/n8n-io/sandbox-service/internal/obs"
-	"github.com/n8n-io/sandbox-service/internal/runner/config"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/grpc/pb"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
+	"github.com/mixaill76/n8n-sandlock-service/internal/runner/config"
 )
 
 type traceCapturingRuntime struct {

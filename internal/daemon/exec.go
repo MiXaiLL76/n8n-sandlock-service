@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -31,7 +33,7 @@ const streamChunkBytes = 64 * 1024
 func HandleExec(ctx context.Context, command string, env []string, workdir string, callback func(Response)) error {
 	const pipeDrainGrace = 250 * time.Millisecond
 
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", rewriteCommand(command)) //nolint:gosec // To run the command of the caller is the task of the daemon.
 
 	// Start with sensible defaults so common tools work out of the box, then
 	// layer caller-supplied env vars on top (later values win).
@@ -43,12 +45,11 @@ func HandleExec(ctx context.Context, command string, env []string, workdir strin
 	// The first two PATH entries are the install roots a sandbox without root
 	// can write: ~/.npm-global for a global npm install, and the prebuilt venv
 	// for pip.
-	cmd.Env = append([]string{
-		"HOME=/home/user",
-		"PATH=/home/user/venv/bin:/home/user/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-	}, env...)
+	cmd.Env = commandEnvironment(env)
 
-	if workdir != "" {
+	if filepath.IsAbs(workdir) {
+		cmd.Dir = toRealPath(filepath.Clean(workdir))
+	} else if workdir != "" {
 		cmd.Dir = workdir
 	}
 
@@ -256,4 +257,30 @@ func finalizeCmdWait(cmd *exec.Cmd) error {
 		return nil
 	}
 	return err
+}
+
+// commandEnvironment returns the full environment of a command: HOME and PATH
+// from the home of the sandbox, then the variables of the caller. A value of
+// the caller that names the contract home gets the real home.
+func commandEnvironment(env []string) []string {
+	home := homeDirectory()
+	environment := make([]string, 0, len(env)+3)
+	environment = append(environment,
+		"HOME="+home,
+		"PATH="+home+"/venv/bin:"+home+"/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	)
+	// Commands get the temporary directory of the daemon: the default, /tmp,
+	// is not in the sandbox.
+	if temporary := os.Getenv("TMPDIR"); temporary != "" {
+		environment = append(environment, "TMPDIR="+temporary)
+	}
+	for _, entry := range env {
+		name, value, found := strings.Cut(entry, "=")
+		if !found {
+			environment = append(environment, entry)
+			continue
+		}
+		environment = append(environment, name+"="+rewriteEnvValue(value))
+	}
+	return environment
 }

@@ -14,9 +14,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/n8n-io/sandbox-service/internal/api/grpc/pb"
-	"github.com/n8n-io/sandbox-service/internal/daemon/volumebuild"
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/grpc/pb"
+	"github.com/mixaill76/n8n-sandlock-service/internal/daemon/volumebuild"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
 // A runner marks a volume build that ran and failed with this ErrorInfo, and
@@ -83,6 +83,9 @@ const volumeChunkBytes = 1 << 20
 // A runner without capacity for the build answers with a CapacityRefusal, a
 // build that failed with a BuildFailure.
 func BuildVolume(ctx context.Context, target, apiKey string, tlsCfg *TLS, header *pb.BuildVolumeHeader, tar io.Reader, image io.Writer) (VolumeImage, error) {
+	if local() != nil {
+		return VolumeImage{}, status.Error(codes.Unimplemented, "the runner of this process builds no volumes")
+	}
 	opts, err := dialOpts(target, tlsCfg)
 	if err != nil {
 		return VolumeImage{}, err

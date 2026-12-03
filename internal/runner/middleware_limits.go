@@ -3,8 +3,8 @@ package runner
 import (
 	"net/http"
 
-	"github.com/n8n-io/sandbox-service/internal/limits"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/limits"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 )
 
 // limitRetryAfter is the Retry-After sent with every limit response. A slot

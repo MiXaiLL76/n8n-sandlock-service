@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/api/config"
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
 // scalerForwardTimeout bounds the forwarded GET .../policy call. Fixed, not

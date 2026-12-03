@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"regexp"
 
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
 var uuidRegex = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)

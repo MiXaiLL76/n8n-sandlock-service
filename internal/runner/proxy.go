@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/codetask"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	"github.com/n8n-io/sandbox-service/internal/runner/config"
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
-	"github.com/n8n-io/sandbox-service/internal/sandboxproxy"
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/runner/config"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
+	"github.com/mixaill76/n8n-sandlock-service/internal/sandboxproxy"
 )
 
 // errDaemonRedirect marks a 3xx from the daemon, which the proxies answer with

@@ -15,15 +15,15 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/n8n-io/sandbox-service/internal/api/grpc/pb"
-	"github.com/n8n-io/sandbox-service/internal/api/registry"
-	"github.com/n8n-io/sandbox-service/internal/api/runnerctl"
-	"github.com/n8n-io/sandbox-service/internal/api/store"
-	"github.com/n8n-io/sandbox-service/internal/api/volumestore"
-	"github.com/n8n-io/sandbox-service/internal/daemon/volumebuild"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/grpc/pb"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/runnerctl"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore"
+	"github.com/mixaill76/n8n-sandlock-service/internal/daemon/volumebuild"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 // Builds has runners build the ext4 image of each shared volume as it is

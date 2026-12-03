@@ -10,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/safetar"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/safetar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 // The builder's rootfs is read-only, so the image is mounted on a directory

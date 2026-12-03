@@ -8,9 +8,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/n8n-io/sandbox-service/internal/codedaemon"
-	"github.com/n8n-io/sandbox-service/internal/envvar"
-	"github.com/n8n-io/sandbox-service/internal/logging"
+	"github.com/mixaill76/n8n-sandlock-service/internal/codedaemon"
+	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/logging"
 )
 
 // main runs the daemon until it exits or receives SIGTERM or SIGINT.

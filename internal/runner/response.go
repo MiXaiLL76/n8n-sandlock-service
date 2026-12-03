@@ -3,8 +3,8 @@ package runner
 import (
 	"net/http"
 
-	runnerruntime "github.com/n8n-io/sandbox-service/internal/runner/runtime"
-	"github.com/n8n-io/sandbox-service/internal/sandboxproxy"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
+	"github.com/mixaill76/n8n-sandlock-service/internal/sandboxproxy"
 )
 
 func writeSandboxNotFound(w http.ResponseWriter) {

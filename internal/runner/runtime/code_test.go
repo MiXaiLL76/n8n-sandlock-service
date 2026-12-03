@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/n8n-io/sandbox-service/internal/codetask"
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 )
 
 func TestParseCreateOptionsCodeSandbox(t *testing.T) {

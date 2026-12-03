@@ -3,8 +3,8 @@ package api
 import (
 	"net/http"
 
-	"github.com/n8n-io/sandbox-service/internal/limits"
-	"github.com/n8n-io/sandbox-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/limits"
+	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 )
 
 // reasonTenantRequestLimit tells a 429 from the per-tenant cap apart from the

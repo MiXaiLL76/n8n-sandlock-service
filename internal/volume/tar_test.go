@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/n8n-io/sandbox-service/internal/safetar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/safetar"
 )
 
 func testTar(t *testing.T, headers ...tar.Header) []byte {

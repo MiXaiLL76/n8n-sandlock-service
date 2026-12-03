@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/n8n-io/sandbox-service/internal/daemon/volumedrives"
+	"github.com/mixaill76/n8n-sandlock-service/internal/daemon/volumedrives"
 )
 
 // fakeSys records the system calls of volume mounts, and dropping root and

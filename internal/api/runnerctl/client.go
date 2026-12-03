@@ -10,9 +10,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
-	"github.com/n8n-io/sandbox-service/internal/api/grpc/pb"
-	"github.com/n8n-io/sandbox-service/internal/grpctls"
-	"github.com/n8n-io/sandbox-service/internal/obs"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/grpc/pb"
+	"github.com/mixaill76/n8n-sandlock-service/internal/grpctls"
+	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 )
 
 // TLS holds required mTLS material for the API dialing a runner.
@@ -58,6 +58,12 @@ func withCallMetadata(ctx context.Context, apiKey string) context.Context {
 
 // CreateSandbox calls SandboxControl.CreateSandbox and closes the connection.
 func CreateSandbox(ctx context.Context, target, apiKey string, tlsCfg *TLS, sandboxID, createOptionsJSON string) (*pb.CreateSandboxResponse, error) {
+	if control := local(); control != nil {
+		return control.CreateSandbox(ctx, &pb.CreateSandboxRequest{
+			SandboxId:         sandboxID,
+			CreateOptionsJson: createOptionsJSON,
+		})
+	}
 	opts, err := dialOpts(target, tlsCfg)
 	if err != nil {
 		return nil, err
@@ -77,6 +83,10 @@ func CreateSandbox(ctx context.Context, target, apiKey string, tlsCfg *TLS, sand
 
 // StopSandbox calls SandboxControl.StopSandbox and closes the connection.
 func StopSandbox(ctx context.Context, target, apiKey string, tlsCfg *TLS, sandboxID string) error {
+	if control := local(); control != nil {
+		_, err := control.StopSandbox(ctx, &pb.StopSandboxRequest{SandboxId: sandboxID})
+		return err
+	}
 	opts, err := dialOpts(target, tlsCfg)
 	if err != nil {
 		return err
@@ -94,6 +104,10 @@ func StopSandbox(ctx context.Context, target, apiKey string, tlsCfg *TLS, sandbo
 
 // DeleteSandbox calls SandboxControl.DeleteSandbox and closes the connection.
 func DeleteSandbox(ctx context.Context, target, apiKey string, tlsCfg *TLS, sandboxID string) error {
+	if control := local(); control != nil {
+		_, err := control.DeleteSandbox(ctx, &pb.DeleteSandboxRequest{SandboxId: sandboxID})
+		return err
+	}
 	opts, err := dialOpts(target, tlsCfg)
 	if err != nil {
 		return err
@@ -111,6 +125,10 @@ func DeleteSandbox(ctx context.Context, target, apiKey string, tlsCfg *TLS, sand
 
 // GetCordon calls SandboxControl.GetCordon and closes the connection.
 func GetCordon(ctx context.Context, target, apiKey string, tlsCfg *TLS) (bool, error) {
+	if control := local(); control != nil {
+		resp, err := control.GetCordon(ctx, &pb.GetCordonRequest{})
+		return resp.GetCordoned(), err
+	}
 	opts, err := dialOpts(target, tlsCfg)
 	if err != nil {
 		return false, err
@@ -128,6 +146,10 @@ func GetCordon(ctx context.Context, target, apiKey string, tlsCfg *TLS) (bool, e
 // SetCordon calls SandboxControl.SetCordon, closes the connection and returns
 // the state after the call. A non-empty runnerID makes any other runner refuse.
 func SetCordon(ctx context.Context, target, apiKey string, tlsCfg *TLS, runnerID string, cordoned bool) (bool, error) {
+	if control := local(); control != nil {
+		resp, err := control.SetCordon(ctx, &pb.SetCordonRequest{Cordoned: cordoned, RunnerId: runnerID})
+		return resp.GetCordoned(), err
+	}
 	opts, err := dialOpts(target, tlsCfg)
 	if err != nil {
 		return false, err

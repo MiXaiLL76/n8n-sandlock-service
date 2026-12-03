@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 const (

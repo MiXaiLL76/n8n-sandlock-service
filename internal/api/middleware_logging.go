@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/api/volumestore"
-	"github.com/n8n-io/sandbox-service/internal/obs"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore"
+	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 )
 
 // LoggingMiddleware establishes the request's trace context and emits one

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/n8n-io/sandbox-service/internal/api/volumestore"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore"
 )
 
 var errBuildEnded = errors.New("the build ended without its image")

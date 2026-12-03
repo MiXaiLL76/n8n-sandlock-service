@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/api/config"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
 )
 
 // Runner HTTP listeners require mTLS, so any test that proxies needs a

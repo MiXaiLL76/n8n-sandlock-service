@@ -10,14 +10,14 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/n8n-io/sandbox-service/internal/daemon"
-	"github.com/n8n-io/sandbox-service/internal/daemon/volumebuild"
-	"github.com/n8n-io/sandbox-service/internal/envvar"
-	"github.com/n8n-io/sandbox-service/internal/logging"
+	"github.com/mixaill76/n8n-sandlock-service/internal/daemon"
+	"github.com/mixaill76/n8n-sandlock-service/internal/daemon/volumebuild"
+	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
+	"github.com/mixaill76/n8n-sandlock-service/internal/logging"
 )
 
 func main() {
-	listenAddr := flag.String("listen-addr", ":8081", "TCP address to listen on")
+	listenAddr := flag.String("listen-addr", ":8081", "TCP address to listen on, or unix:<path> for a Unix socket")
 	flag.Parse()
 
 	var logLevel slog.LevelVar

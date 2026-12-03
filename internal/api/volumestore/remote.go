@@ -16,8 +16,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	"github.com/n8n-io/sandbox-service/internal/api/volumestore/storepb"
-	"github.com/n8n-io/sandbox-service/internal/volume"
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/volumestore/storepb"
+	"github.com/mixaill76/n8n-sandlock-service/internal/volume"
 )
 
 // remoteIdleTimeout fails a call once nothing has moved for this long, so a

@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/n8n-io/sandbox-service/internal/codetask"
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 )
 
 const maxSpecBytes = 1 << 10 // 1 KiB
