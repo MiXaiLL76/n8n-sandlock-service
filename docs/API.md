@@ -248,6 +248,8 @@ Resource limits (memory, CPU, process count) are configured on the runner via en
 }
 ```
 
+- `volumes` (array, optional) — accepted for clients of the upstream service. The service has no volumes. A volume with `"optional": true` is left out: the `201` answer lists it with `"attached": false` and `"reason": "not_found"`. A volume that is not optional gets `400`. Files for all sandboxes go into `/shared` ([sandlock.md](sandlock.md#files)).
+
 **Errors:** `400` invalid request body, supplied id or `egress` value, `403` tenant sandbox quota exceeded (when creates on other API pods filled it first, the runner create is rolled back), `409` if the supplied id is owned by another tenant/admin, exists with a different `egress` than requested, or the tenant was deleted before the sandbox row could be stored (runner create is rolled back), `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` stale sandbox cleanup failed, `503` `no_capacity`: the runner is at capacity or cannot start sandboxes (see above)
 
 **Examples:**

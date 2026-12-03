@@ -117,12 +117,58 @@ type SandboxResponse struct {
 	// TenantID is the owning tenant, or store.AdminTenantID for a sandbox
 	// created with an admin key. A tenant only ever sees its own id here.
 	TenantID string `json:"tenant_id"`
+	// Volumes lists the optional volumes a create asked for. The service has
+	// no volumes, so none is attached. Only the answer to that create has it.
+	Volumes []leftOutVolume `json:"volumes,omitempty"`
+}
+
+// requestedVolume is a volume in a create request. Clients written for the
+// upstream service send them.
+type requestedVolume struct {
+	Name      string `json:"name,omitempty"`
+	Digest    string `json:"digest,omitempty"`
+	MountPath string `json:"mount_path"`
+	Optional  bool   `json:"optional,omitempty"`
+}
+
+// leftOutVolume tells a client that an optional volume is not in the sandbox,
+// in the form the upstream service uses for a volume it did not find.
+type leftOutVolume struct {
+	Name      string `json:"name,omitempty"`
+	Digest    string `json:"digest,omitempty"`
+	MountPath string `json:"mount_path"`
+	Optional  bool   `json:"optional"`
+	Attached  bool   `json:"attached"`
+	Reason    string `json:"reason"`
+}
+
+// volumeNotFoundReason is the reason of the upstream service for a volume
+// that does not exist.
+const volumeNotFoundReason = "not_found"
+
+// leaveOutVolumes answers for the volumes of a create request. It fails when
+// a volume is not optional: the client needs it, and the service has none.
+func leaveOutVolumes(requested []requestedVolume) ([]leftOutVolume, bool) {
+	leftOut := make([]leftOutVolume, 0, len(requested))
+	for _, volume := range requested {
+		if !volume.Optional {
+			return nil, false
+		}
+		leftOut = append(leftOut, leftOutVolume{
+			Name: volume.Name, Digest: volume.Digest, MountPath: volume.MountPath,
+			Optional: true, Attached: false, Reason: volumeNotFoundReason,
+		})
+	}
+	return leftOut, true
 }
 
 type createSandboxRequest struct {
 	ID        *string `json:"id"`
 	Ephemeral bool    `json:"ephemeral"`
 	Egress    *string `json:"egress"` // nil when left out; "" is the default, as on create
+	// Volumes is accepted for clients of the upstream service. See
+	// leaveOutVolumes.
+	Volumes []requestedVolume `json:"volumes"`
 }
 
 // maxCreateBodyBytes bounds the body of POST /sandboxes.
@@ -335,6 +381,11 @@ func handleCreateSandbox(s generalSandboxStore, tenants tenantGetter, control Sa
 			writeError(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
+		leftOutVolumes, volumesAccepted := leaveOutVolumes(req.Volumes)
+		if !volumesAccepted {
+			writeError(w, http.StatusBadRequest, "volumes are not supported: mark the volume optional, or use the shared directory /shared")
+			return
+		}
 		egressField := ""
 		if req.Egress != nil {
 			egressField = *req.Egress
@@ -493,7 +544,9 @@ func handleCreateSandbox(s generalSandboxStore, tenants tenantGetter, control Sa
 			"sandbox_id", sandboxID,
 		)
 
-		writeJSON(w, http.StatusCreated, sandboxResponse(record))
+		response := sandboxResponse(record)
+		response.Volumes = leftOutVolumes
+		writeJSON(w, http.StatusCreated, response)
 		success = true
 	}
 }

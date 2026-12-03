@@ -3,6 +3,7 @@
 ## Getting started
 
 - [Quickstart: Linux](quickstart-linux.md) — run the service with Docker Compose
+- [Connect n8n](connect-n8n.md) — settings, differences from the upstream service, how to see what n8n calls
 
 ## Reference
 
