@@ -1,0 +1,416 @@
+imagePullSecrets: []
+
+commonLabels: {}
+podAnnotations: {}
+
+auth:
+  # Set this to use a Secret created outside this chart.
+  # When set, auth.generated is ignored.
+  existingSecret: ""
+  secretKeys:
+    apiKeys: api-keys
+    # Optional (SANDBOX_API_PROVISIONER_KEYS, see docs/security-model.md).
+    # The API starts without it when the Secret has no such key.
+    provisionerKeys: provisioner-api-keys
+    # Optional (SANDBOX_API_SCALER_KEYS, see docs/security-model.md).
+    # The API starts without it when the Secret has no such key.
+    scalerKeys: scaler-api-keys
+    # Optional (SANDBOX_API_VOLUME_PUBLISHER_KEYS, see docs/security-model.md).
+    # Empty by default, so the default render does not change: the API then gets
+    # no volume publisher keys. Set it, for example to volume-publisher-api-keys,
+    # to read them from that key of the Secret.
+    volumePublisherKeys: ""
+    runnerRegistrationToken: runner-registration-token
+    runnerApiKey: runner-api-key
+    runnerApiKeys: runner-api-keys
+  # Used only when existingSecret is empty.
+  generated:
+    apiKeys: changeme
+    # Empty leaves provisioner keys out of the generated Secret.
+    provisionerKeys: ""
+    # Empty leaves scaler keys out of the generated Secret.
+    scalerKeys: ""
+    # Empty leaves volume publisher keys out of the generated Secret. Needs
+    # auth.secretKeys.volumePublisherKeys.
+    volumePublisherKeys: ""
+    runnerRegistrationToken: changeme
+    runnerApiKey: changeme
+    runnerApiKeys: changeme
+
+dataPlane:
+  # Where the data plane runs:
+  # - in-cluster: the chart renders a Docker-in-Docker runner StatefulSet.
+  #   runner.isolation selects how the runner gets its privileges.
+  # - external: runners live outside Kubernetes; the chart renders only the
+  #   API resources.
+  mode: in-cluster
+
+networkPolicy:
+  enabled: false
+  api:
+    # Controls who can reach the public HTTP API port.
+    # When empty, all sources are allowed so an existing ingress controller keeps working.
+    httpIngressFrom: []
+    # Additional peers allowed to reach the runner registration gRPC port.
+    # The in-cluster runner is allowed automatically.
+    grpcIngressFrom: []
+    # Peers allowed to reach the dedicated metrics port, if
+    # api.config.metricsListenAddr sets one. Empty allows all sources.
+    metricsIngressFrom: []
+  runner:
+    # Additional peers allowed to reach runner HTTP/control ports.
+    # The in-chart API is allowed automatically.
+    ingressFrom: []
+
+monitoring:
+  serviceMonitor:
+    # Requires the Prometheus Operator ServiceMonitor CRD.
+    enabled: false
+    interval: 30s
+    path: /metrics
+    scheme: http
+    api:
+      enabled: true
+    runner:
+      enabled: true
+      # The runner serves TLS, so its scrape overrides the shared scheme above.
+      scheme: https
+      # Left empty, the chart verifies the runner against the CA in
+      # tls.certificates.runnerControlServer and pins serverName to the runner
+      # Service DNS name, which every certificate the chart issues carries as a
+      # SAN. All runner pods present that one certificate, so a single
+      # serverName covers the whole StatefulSet.
+      #
+      # Under tls.mode=existingSecret the certificate is yours, so it must
+      # carry that same name or the scrape fails to verify. Setting this block
+      # replaces the default outright, so `insecureSkipVerify: true` is the
+      # escape hatch if you cannot reissue.
+      tlsConfig: {}
+
+tls:
+  # Choose how the mTLS Secrets are provided: existingSecret or certManager.
+  mode: existingSecret
+  certManager:
+    issuerRef:
+      name: ""
+      kind: Issuer
+      group: cert-manager.io
+    duration: 2160h
+    renewBefore: 360h
+    privateKey:
+      rotationPolicy: Always
+  certificates:
+    apiRegistrationServer:
+      secretName: n8n-sandbox-api-registration-tls
+      mountPath: /tls/api-registration
+      certFileKey: tls.crt
+      keyFileKey: tls.key
+      caFileKey: ca.crt
+      dnsNames: []
+    apiControlClient:
+      secretName: n8n-sandbox-api-control-client-tls
+      mountPath: /tls/api-control-client
+      certFileKey: tls.crt
+      keyFileKey: tls.key
+      caFileKey: ca.crt
+      serverName: ""
+    runnerRegistrationClient:
+      secretName: n8n-sandbox-runner-registration-tls
+      mountPath: /tls/runner-registration
+      certFileKey: tls.crt
+      keyFileKey: tls.key
+      caFileKey: ca.crt
+      serverName: ""
+    runnerControlServer:
+      secretName: n8n-sandbox-runner-control-tls
+      mountPath: /tls/runner-control
+      certFileKey: tls.crt
+      keyFileKey: tls.key
+      caFileKey: ca.crt
+      dnsNames: []
+
+api:
+  replicaCount: 1
+
+  # A HorizontalPodAutoscaler for the API. When enabled, it owns the replica
+  # count: the Deployment leaves out spec.replicas and replicaCount is ignored.
+  # Needs api.config.store=postgres, api.persistence.enabled=false, and the
+  # Kubernetes metrics API (metrics-server). See the chart README section
+  # 'API Autoscaling'.
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    # Average CPU use as a percentage of api.resources.requests.cpu, which the
+    # render then requires. A whole number of 1 or more; above 100 is valid, as
+    # use can exceed the request. Null or empty drops the CPU metric.
+    targetCPUUtilizationPercentage: 80
+    # Average memory use per pod, as a whole number with an optional unit, e.g.
+    # 700Mi. An absolute value rather than a share of the memory request, so it
+    # can sit just under the memory limit. Null or empty leaves memory out.
+    targetMemoryAverageValue: ""
+
+  image:
+    repository: n8nio/n8n-sandbox-service-api
+    # Defaults to the chart's appVersion, the version all images share.
+    tag: ""
+    pullPolicy: IfNotPresent
+
+  service:
+    type: ClusterIP
+    httpPort: 8080
+    grpcPort: 9090
+    # Rendered only with api.config.volumeStore=local.
+    volumeObjectsPort: 8443
+    annotations: {}
+
+  ingress:
+    enabled: false
+    className: traefik
+    annotations: {}
+    hosts:
+      - host: sandbox.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: []
+
+  config:
+    listenAddr: ":8080"
+    grpcListenAddr: ":9090"
+    # Where the API serves /metrics. Empty, or the same port as listenAddr,
+    # keeps it on the API's HTTP port (the default). Any other port moves it to
+    # a dedicated listener, and the chart follows with a `metrics` port, scrape
+    # and NetworkPolicy rule. Must not use the grpcListenAddr port.
+    # See the chart README section 'Prometheus Metrics'.
+    metricsListenAddr: ""
+    store: sqlite
+    # local keeps volume objects on the API's data volume, or on
+    # api.volumeLocal.existingClaim, and serves them to runners on a mutual TLS
+    # listener of its own, with the registration certificates. Needs
+    # api.persistence.enabled or that claim, and one API pod unless
+    # api.volumeLocal shares the store. Empty turns volumes off; set remote
+    # through api.extraEnv instead. See the chart README section 'Volume Store'.
+    volumeStore: ""
+    # The volume-objects listener, with volumeStore=local.
+    volumeLocalListenAddr: ":8443"
+    # Where runners reach that listener. Empty means
+    # https://<API Service name>:<api.service.volumeObjectsPort>, the host
+    # in-cluster runners register with. Required with dataPlane.mode=external.
+    volumeLocalUrl: ""
+    dataDir: /tmp/sandbox-api
+    maxFileBytes: "10485760"
+    maxTaskInputBytes: "67108864"
+    defaultMaxSandboxes: "50"
+    # See SANDBOX_API_MAX_INFLIGHT_PER_TENANT in docs/configuration.md.
+    maxInflightPerTenant: "512"
+    enableCors: "false"
+    runnerHeartbeatGrace: 45s
+    idleStopAfter: 1h
+    idleDeleteAfter: 24h
+    idleDeleteSafetyBuffer: 1m
+    idleSweepInterval: 1m
+
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+
+  # Shares the local volume store (api.config.volumeStore=local) between API
+  # pods. With both existingClaim and existingSecret set,
+  # api.config.store=postgres and api.persistence.enabled=false, local allows
+  # several API pods and autoscaling. See the chart README section 'Sharing the
+  # Volume Store'.
+  volumeLocal:
+    # An existing ReadWriteMany claim that holds the store instead of
+    # api.config.dataDir. Its file system must support hard links: NFS does,
+    # SMB does not.
+    existingClaim: ""
+    # An existing Secret with the key that signs read URLs, so that every API
+    # pod accepts the URLs any of them signs, and URLs survive restarts.
+    existingSecret: ""
+    secretKeys:
+      # At least 32 bytes in base64, such as `openssl rand -base64 32` prints.
+      signingKey: signing-key
+      # Optional: a key the API accepts but never signs with, for rotation.
+      previousSigningKey: previous-signing-key
+
+  # The API pods' ServiceAccount, for example for Azure Workload Identity. See
+  # the chart README section 'API ServiceAccount'.
+  serviceAccount:
+    create: false
+    # With create, empty means <fullname>-api. Without create, the name of an
+    # existing ServiceAccount; empty keeps the namespace's default one.
+    name: ""
+    # Used only with create.
+    annotations: {}
+
+  # Extra labels for the API pods. Keys of the selector labels are ignored.
+  podLabels: {}
+
+  # Init containers for the API pods. One with restartPolicy: Always runs as a
+  # native sidecar, such as a volume store helper. See the chart README section
+  # 'API Sidecars'.
+  initContainers: []
+
+  # How long the API pods get to stop, in whole seconds. Empty keeps the
+  # Kubernetes default of 30.
+  terminationGracePeriodSeconds: ""
+
+  resources: {}
+  podSecurityContext:
+    fsGroup: 100
+    fsGroupChangePolicy: OnRootMismatch
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+
+# The in-cluster Docker-in-Docker runner, rendered when
+# dataPlane.mode=in-cluster. Both isolations run the same runner image; they
+# differ only in the source of privilege. Only the subblock that matches
+# runner.isolation is read; values in the other subblock are ignored.
+runner:
+  # How the runner gets the privileges Docker-in-Docker needs:
+  # - sysbox: run under the sysbox-runc RuntimeClass. Needs sysbox installed
+  #   on the nodes. Recommended.
+  # - privileged: run with privileged: true. Any node can run it, including
+  #   immutable-rootfs distributions such as Talos, Bottlerocket, Flatcar,
+  #   and Fedora CoreOS. Weaker isolation; requires acknowledgePrivileged.
+  isolation: sysbox
+  # runner.isolation=privileged runs the runner container with
+  # privileged: true. An escape from the runner container reaches the node.
+  # The namespace needs Pod Security Admission level `privileged`. The render
+  # fails until you set this to true.
+  acknowledgePrivileged: false
+
+  replicaCount: 1
+
+  image:
+    repository: n8nio/n8n-sandbox-service-runner-dind
+    # Defaults to the chart's appVersion, the version all images share.
+    tag: ""
+    pullPolicy: IfNotPresent
+
+  sandboxImage:
+    repository: n8nio/n8n-sandbox-service-sandbox
+    # Defaults to the chart's appVersion, the version all images share.
+    tag: ""
+    pullPolicy: IfNotPresent
+
+  dockerConfig:
+    existingSecret: ""
+    configKey: .dockerconfigjson
+    mountPath: /root/.docker
+
+  # Volume for the inner Docker data root. Mounted at /var/lib/docker, or at
+  # /var/lib/docker-pool when config.defaultDiskQuotaMb is above 0, because the
+  # quota pool image needs the bounded volume then. See the chart README
+  # section 'Disk Quotas'.
+  #
+  # Both isolations get an emptyDir by default. Only privileged isolation can
+  # use persistence, which creates one PVC per runner pod. See the chart README
+  # section 'Docker Data Root'.
+  dockerDataRoot:
+    persistence:
+      enabled: false
+      size: 64Gi
+      storageClass: ""
+      accessModes:
+        - ReadWriteOnce
+    emptyDir:
+      sizeLimit: 64Gi
+
+  service:
+    annotations: {}
+    httpPort: 8080
+    controlGrpcPort: 9091
+
+  # Read only when isolation=sysbox.
+  sysbox:
+    runtime:
+      runtimeClassName: sysbox-runc
+      # Set to null to omit the field, for example on CRI-O nodes.
+      hostUsers: false
+    scheduling:
+      nodeSelector:
+        sysbox-install: "yes"
+      tolerations:
+      - key: sysbox-runtime
+        operator: Equal
+        value: not-running
+        effect: NoSchedule
+      affinity: {}
+
+  # Read only when isolation=privileged.
+  privileged:
+    runtime:
+      # Optional RuntimeClass for VM-based runtimes such as Kata Containers.
+      # Do not set sysbox-runc here; use isolation=sysbox for that.
+      runtimeClassName: ""
+      # Kubernetes user namespaces (Kubernetes >= 1.33 with containerd >= 2.0).
+      # hostUsers: false maps container root to an unprivileged host UID and
+      # scopes the privileged capabilities to the pod's user namespace.
+      hostUsers: null
+    scheduling:
+      nodeSelector: {}
+      tolerations: []
+      affinity: {}
+
+  config:
+    listenAddr: ":8080"
+    controlGrpcListenAddr: ":9091"
+    dockerHost: unix:///var/run/docker.sock
+    dataDir: /var/sandboxes
+    # The API stops sending new sandboxes to the runner once it reports this many.
+    # The default is a placeholder: size it as runner.resources.limits.memory /
+    # defaultMemoryMb when that limit is set, otherwise as (node memory minus room
+    # for the OS and other pods) / defaultMemoryMb. Stopped sandboxes count too.
+    capacityTotal: "1000"
+    maxFileBytes: "10485760"
+    maxTaskInputBytes: "67108864"
+    # See SANDBOX_RUNNER_MAX_INFLIGHT_PER_SANDBOX and _MAX_EXEC_TIMEOUT in
+    # docs/configuration.md.
+    maxInflightPerSandbox: "256"
+    maxExecTimeout: 15m
+    defaultMemoryMb: "512"
+    defaultCpuPercent: "100"
+    defaultPidsMax: "256"
+    defaultDiskQuotaMb: "0"
+    # Required when defaultDiskQuotaMb is above 0. A positive whole number of
+    # GB that fits the volume that holds the quota pool image. The derived
+    # default scales with capacityTotal instead, so it can outgrow that volume.
+    diskQuotaPoolSizeGb: ""
+    # Overrides the quota pool image path. Keep it on a volume with a size
+    # limit; the mount the image backs does not bound the image. With an
+    # explicit path the chart skips the size check against dockerDataRoot.
+    # Set this to use quotas without a chart-owned dockerDataRoot volume, and
+    # mount the volume yourself through runner.extraVolumes.
+    diskQuotaPoolPath: ""
+    enableCgroups: "true"
+    dockerStorageDriver: ""
+    dockerInsecureRegistries: ""
+    # The volume cache holds the read-only volumes sandboxes attach. Empty
+    # keeps the runner's defaults: <dataDir>/volume-cache and 20 GiB. See the
+    # chart README section 'Volume Cache'.
+    volumeCacheDir: ""
+    volumeCacheMaxBytes: ""
+
+  # An emptyDir for the volume cache, mounted at its dir. Off: the cache uses
+  # the runner container's own filesystem. sizeLimit is a whole number of Gi
+  # and must hold the cache's budget and 5% more. See the chart README section
+  # 'Volume Cache'.
+  volumeCache:
+    emptyDir:
+      enabled: false
+      sizeLimit: ""
+
+  resources: {}
+  podAnnotations: {}
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
