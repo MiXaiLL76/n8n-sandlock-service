@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"math"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -26,8 +25,6 @@ const (
 	defaultIdleStopAfter    = time.Hour
 	defaultIdleDeleteAfter  = 24 * time.Hour
 	defaultLogLevel         = slog.LevelInfo
-	defaultPostgresPort     = 5432
-	defaultPostgresSSLMode  = "require"
 	defaultMaxSandboxes     = 50
 
 	defaultMaxInflightPerTenant = 512
@@ -43,42 +40,8 @@ const (
 
 const (
 	defaultIdleSweepConcurrency = 8
-	// Caps sweep connections per replica. The documented two-replica
-	// deployment stays under the default max_connections=100 with 8 left for
-	// other clients: 2 * (25 store + 5 lock headroom + 16) = 92.
-	maxIdleSweepConcurrency = 16
-	// Postgres sandbox-lock connections kept free for the request path while
-	// the sweeper holds its full concurrency worth.
-	sandboxLockRequestHeadroom = 5
+	maxIdleSweepConcurrency     = 16
 )
-
-// StoreBackend selects the API sandbox store implementation.
-type StoreBackend string
-
-const (
-	StoreSQLite   StoreBackend = "sqlite"
-	StorePostgres StoreBackend = "postgres"
-)
-
-// PostgresConfig holds connection settings for the Postgres store backend.
-type PostgresConfig struct {
-	Host     string
-	Port     int
-	User     string
-	Password string
-	Database string
-	SSLMode  string
-	// LockPoolSize caps the per-sandbox advisory lock pool (0 = store default).
-	LockPoolSize int
-}
-
-// DSN returns a libpq connection string for pgx/stdlib.
-func (p PostgresConfig) DSN() string {
-	return fmt.Sprintf(
-		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
-		p.Host, p.Port, p.User, p.Password, p.Database, p.SSLMode,
-	)
-}
 
 // APIConfig contains configuration for the public API gateway.
 type APIConfig struct {
@@ -124,18 +87,12 @@ type APIConfig struct {
 	// RunnerAPIKey is the optional API key sent to runner via X-Api-Key.
 	RunnerAPIKey string
 
-	// DataDir is the directory for storing API state (SQLite file when Store=sqlite).
+	// DataDir is the directory of the SQLite file.
 	DataDir string
 
 	// SQLiteWAL opens the SQLite file in WAL mode with synchronous=NORMAL.
 	// Parsed from SANDBOX_API_SQLITE_WAL (default true).
 	SQLiteWAL bool
-
-	// Store selects sqlite (default) or postgres for multi-pod deployments.
-	Store StoreBackend
-
-	// Postgres connection settings when Store=postgres.
-	Postgres PostgresConfig
 
 	// HeartbeatGrace is how long after the last gRPC heartbeat a runner may still be chosen for placement.
 	HeartbeatGrace time.Duration
@@ -238,8 +195,6 @@ func loadAPI(localRunner bool) (*APIConfig, error) {
 		MaxInflightPerTenant:  defaultMaxInflightPerTenant,
 		DataDir:               "/var/lib/n8n-sandbox-api",
 		SQLiteWAL:             true,
-		Store:                 StoreSQLite,
-		Postgres:              PostgresConfig{Port: defaultPostgresPort, SSLMode: defaultPostgresSSLMode},
 		HeartbeatGrace:        defaultHeartbeatGrace,
 		OrphanReapBuffer:      defaultOrphanReapBuffer,
 		IdleStopAfter:         defaultIdleStopAfter,
@@ -319,7 +274,7 @@ func loadAPI(localRunner bool) (*APIConfig, error) {
 		return nil, err
 	}
 
-	// tenants.max_sandboxes is INTEGER (signed 32-bit) in SQLite/Postgres.
+	// The store keeps max_sandboxes as a signed 32-bit integer.
 	if err := envvar.IntBetween("SANDBOX_API_DEFAULT_MAX_SANDBOXES", &cfg.DefaultMaxSandboxes, 0, math.MaxInt32); err != nil {
 		return nil, err
 	}
@@ -412,7 +367,6 @@ func loadAPI(localRunner bool) (*APIConfig, error) {
 	if err := envvar.IntBetween("SANDBOX_API_IDLE_SWEEP_CONCURRENCY", &cfg.IdleSweepConcurrency, 1, maxIdleSweepConcurrency); err != nil {
 		return nil, err
 	}
-	cfg.Postgres.LockPoolSize = cfg.IdleSweepConcurrency + sandboxLockRequestHeadroom
 
 	if err := envvar.PositiveDuration("SANDBOX_API_ORPHAN_REAP_BUFFER", &cfg.OrphanReapBuffer); err != nil {
 		return nil, err
@@ -432,39 +386,6 @@ func loadAPI(localRunner bool) (*APIConfig, error) {
 
 	if err := envvar.DurationBetween("SANDBOX_API_KEY_CACHE_TTL", &cfg.APIKeyCacheTTL, 0, maxAPIKeyCacheTTL); err != nil {
 		return nil, err
-	}
-
-	if v := envvar.Get("SANDBOX_API_STORE"); v != "" {
-		switch StoreBackend(strings.ToLower(v)) {
-		case StoreSQLite, StorePostgres:
-			cfg.Store = StoreBackend(strings.ToLower(v))
-		default:
-			return nil, fmt.Errorf("SANDBOX_API_STORE must be sqlite or postgres, got %q", v)
-		}
-	}
-
-	if cfg.Store == StorePostgres {
-		cfg.Postgres.Host = envvar.Get("SANDBOX_API_POSTGRES_HOST")
-		cfg.Postgres.User = envvar.Get("SANDBOX_API_POSTGRES_USER")
-		// Untrimmed: a password may start or end with a space.
-		cfg.Postgres.Password = os.Getenv("SANDBOX_API_POSTGRES_PASSWORD")
-		cfg.Postgres.Database = envvar.Get("SANDBOX_API_POSTGRES_DB")
-		if err := envvar.PositiveInt("SANDBOX_API_POSTGRES_PORT", &cfg.Postgres.Port); err != nil {
-			return nil, err
-		}
-		envvar.String("SANDBOX_API_POSTGRES_SSLMODE", &cfg.Postgres.SSLMode)
-		if cfg.Postgres.Host == "" {
-			return nil, fmt.Errorf("SANDBOX_API_POSTGRES_HOST must be set when SANDBOX_API_STORE=postgres")
-		}
-		if cfg.Postgres.User == "" {
-			return nil, fmt.Errorf("SANDBOX_API_POSTGRES_USER must be set when SANDBOX_API_STORE=postgres")
-		}
-		if cfg.Postgres.Password == "" {
-			return nil, fmt.Errorf("SANDBOX_API_POSTGRES_PASSWORD must be set when SANDBOX_API_STORE=postgres")
-		}
-		if cfg.Postgres.Database == "" {
-			return nil, fmt.Errorf("SANDBOX_API_POSTGRES_DB must be set when SANDBOX_API_STORE=postgres")
-		}
 	}
 
 	cfg.ScalerURL = strings.TrimRight(envvar.Get("SANDBOX_API_SCALER_URL"), "/")

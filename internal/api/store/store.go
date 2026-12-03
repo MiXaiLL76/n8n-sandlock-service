@@ -1,4 +1,4 @@
-// Package store provides persistent storage for sandbox records (SQLite or Postgres).
+// Package store provides persistent storage for sandbox records in SQLite.
 package store
 
 import (
@@ -109,18 +109,10 @@ func includesAllKinds(kinds []Kind) bool {
 // codeNameIndex is the unique index on the names of code sandboxes.
 const codeNameIndex = "sandboxes_code_name_uniq"
 
-// Backend identifies the sandbox store implementation.
-type Backend string
-
-const (
-	BackendSQLite   Backend = "sqlite"
-	BackendPostgres Backend = "postgres"
-
-	// AdminTenantID is stored on sandboxes created with an admin API key (not
-	// owned by any tenant). Chosen to be non-UUID so it cannot collide with
-	// real tenant ids.
-	AdminTenantID = "__admin__"
-)
+// AdminTenantID is stored on sandboxes created with an admin API key (not
+// owned by any tenant). Chosen to be non-UUID so it cannot collide with
+// real tenant ids.
+const AdminTenantID = "__admin__"
 
 // IsAdminTenantID reports whether tenantID marks an admin-owned sandbox.
 // Empty is treated the same for rows that predate the sentinel backfill.
@@ -171,14 +163,13 @@ type APIKey struct {
 	RevokedAt int64 // 0 = active
 }
 
-// SandboxStore is a SQLite or Postgres store. Sandbox ids are unique across
+// SandboxStore is the store of the API. Sandbox ids are unique across
 // kinds. The Get methods name the kinds they find; the other methods on one
 // sandbox work on a sandbox of any kind. None checks the tenant: callers do,
 // on the row they read. List and Count take a SandboxFilter; the idle reap
 // lists cover every kind.
 type SandboxStore interface {
 	io.Closer
-	Backend() Backend
 
 	// Create inserts the record, whose Kind is required. For a tenant-owned
 	// record it returns ErrTenantNotFound when the tenant is gone, and
@@ -242,10 +233,7 @@ type SandboxStore interface {
 	RevokeAPIKey(id string) error
 }
 
-var (
-	_ SandboxStore = (*SQLiteStore)(nil)
-	_ SandboxStore = (*PostgresStore)(nil)
-)
+var _ SandboxStore = (*SQLiteStore)(nil)
 
 // scanner is the common interface satisfied by both *sql.Row and *sql.Rows.
 type scanner interface {

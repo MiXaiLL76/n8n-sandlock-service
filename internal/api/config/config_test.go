@@ -83,10 +83,6 @@ func TestLoadAPIParsesDefaults(t *testing.T) {
 		t.Errorf("expected IdleSweepConcurrency 8, got %d", cfg.IdleSweepConcurrency)
 	}
 
-	if cfg.Postgres.LockPoolSize != 13 {
-		t.Errorf("expected Postgres.LockPoolSize 13 (concurrency 8 + 5 request-path connections), got %d", cfg.Postgres.LockPoolSize)
-	}
-
 	if cfg.LogLevel != slog.LevelInfo {
 		t.Errorf("expected LogLevel info, got %v", cfg.LogLevel)
 	}
@@ -459,7 +455,7 @@ func TestLoadAPIRejectsNegativeIdleDeleteAfter(t *testing.T) {
 
 // The lock pool follows the configured concurrency plus five connections the
 // sweeper's workers can never take from the request path.
-func TestLoadAPIIdleSweepConcurrencyKeepsLockPoolAboveIt(t *testing.T) {
+func TestLoadAPIIdleSweepConcurrencyFromEnv(t *testing.T) {
 	t.Setenv("SANDBOX_API_KEYS", "test-key")
 	t.Setenv("SANDBOX_API_RUNNER_REGISTRATION_TOKEN", "reg-token")
 	t.Setenv("SANDBOX_API_IDLE_SWEEP_CONCURRENCY", "16")
@@ -471,9 +467,6 @@ func TestLoadAPIIdleSweepConcurrencyKeepsLockPoolAboveIt(t *testing.T) {
 	}
 	if cfg.IdleSweepConcurrency != 16 {
 		t.Fatalf("IdleSweepConcurrency: want 16, got %d", cfg.IdleSweepConcurrency)
-	}
-	if cfg.Postgres.LockPoolSize != 21 {
-		t.Fatalf("Postgres.LockPoolSize: want 21 (16 + 5 request-path connections), got %d", cfg.Postgres.LockPoolSize)
 	}
 }
 
@@ -597,47 +590,6 @@ func TestLoadAPIKeyCacheTTL(t *testing.T) {
 				t.Fatalf("expected LoadAPI to reject SANDBOX_API_KEY_CACHE_TTL=%q", v)
 			}
 		})
-	}
-}
-
-func TestLoadAPIDefaultStoreIsSQLite(t *testing.T) {
-	t.Setenv("SANDBOX_API_KEYS", "test-key")
-	t.Setenv("SANDBOX_API_RUNNER_REGISTRATION_TOKEN", "reg-token")
-	setRequiredGRPCMTLS(t)
-
-	cfg, err := LoadAPI()
-	if err != nil {
-		t.Fatalf("LoadAPI() failed: %v", err)
-	}
-	if cfg.Store != StoreSQLite {
-		t.Fatalf("Store = %q, want sqlite", cfg.Store)
-	}
-}
-
-func TestLoadAPIPostgresStoreRequiresFields(t *testing.T) {
-	t.Setenv("SANDBOX_API_KEYS", "test-key")
-	t.Setenv("SANDBOX_API_RUNNER_REGISTRATION_TOKEN", "reg-token")
-	t.Setenv("SANDBOX_API_STORE", "postgres")
-	setRequiredGRPCMTLS(t)
-
-	if _, err := LoadAPI(); err == nil {
-		t.Fatal("expected error when postgres env vars missing")
-	}
-
-	t.Setenv("SANDBOX_API_POSTGRES_HOST", "db.example.com")
-	t.Setenv("SANDBOX_API_POSTGRES_USER", "sandbox")
-	t.Setenv("SANDBOX_API_POSTGRES_PASSWORD", "secret")
-	t.Setenv("SANDBOX_API_POSTGRES_DB", "sandbox")
-
-	cfg, err := LoadAPI()
-	if err != nil {
-		t.Fatalf("LoadAPI() failed: %v", err)
-	}
-	if cfg.Store != StorePostgres {
-		t.Fatalf("Store = %q, want postgres", cfg.Store)
-	}
-	if cfg.Postgres.Host != "db.example.com" || cfg.Postgres.Database != "sandbox" {
-		t.Fatalf("unexpected postgres config: %+v", cfg.Postgres)
 	}
 }
 

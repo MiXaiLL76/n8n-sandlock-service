@@ -65,9 +65,6 @@ func run(logLevel *slog.LevelVar) error {
 		return err
 	}
 	logLevel.Set(cfg.LogLevel)
-	if cfg.Store != config.StoreSQLite {
-		return errors.New("SANDBOX_API_STORE must be sqlite: the service has one process")
-	}
 	runnerConfig, err := runnerconfig.LoadLocal()
 	if err != nil {
 		return err
@@ -157,7 +154,7 @@ func run(logLevel *slog.LevelVar) error {
 	api.LogIdleSweepConfig(cfg)
 	sweepContext, cancelSweep := context.WithCancel(context.Background())
 	defer cancelSweep()
-	api.StartIdleSweeper(sweepContext, sandboxStore, runners, cfg, nil)
+	api.StartIdleSweeper(sweepContext, sandboxStore, runners, cfg)
 
 	// Stopped after the HTTP server has drained, so open streams count until
 	// then. On stop it writes the activity it has collected one more time.

@@ -141,8 +141,6 @@ func New(dbPath string) (*SQLiteStore, error) {
 	return NewSQLite(dbPath, false)
 }
 
-func (s *SQLiteStore) Backend() Backend { return BackendSQLite }
-
 func (s *SQLiteStore) Close() error { return s.db.Close() }
 
 // beginImmediate starts a transaction with a RESERVED write lock (BEGIN IMMEDIATE).

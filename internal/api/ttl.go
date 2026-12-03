@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log/slog"
 	"strings"
@@ -90,8 +89,7 @@ type sweeperStore interface {
 }
 
 // StartIdleSweeper runs periodic stop/delete for idle sandboxes until ctx is done.
-// When sweepLockDB is non-nil (Postgres multi-pod), only the advisory-lock holder runs each sweep.
-func StartIdleSweeper(ctx context.Context, s sweeperStore, reg registry.RunnerRegistry, cfg *config.APIConfig, sweepLockDB *sql.DB) {
+func StartIdleSweeper(ctx context.Context, s sweeperStore, reg registry.RunnerRegistry, cfg *config.APIConfig) {
 	if cfg.IdleStopAfter <= 0 && cfg.IdleDeleteAfter <= 0 {
 		return
 	}
@@ -108,20 +106,7 @@ func StartIdleSweeper(ctx context.Context, s sweeperStore, reg registry.RunnerRe
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				runSweep := func() error {
-					return sweepIdleSandboxes(ctx, s, reg, cfg, tlsCfg, time.Now())
-				}
-
-				if sweepLockDB != nil {
-					ran, err := store.TryRun(ctx, sweepLockDB, runSweep)
-					if err != nil {
-						slog.Error("idle sweep failed", "err", err)
-					} else if !ran {
-						slog.Debug("idle sweep skipped: another pod holds the lock")
-					}
-				} else {
-					_ = runSweep()
-				}
+				_ = sweepIdleSandboxes(ctx, s, reg, cfg, tlsCfg, time.Now())
 			}
 		}
 	}()

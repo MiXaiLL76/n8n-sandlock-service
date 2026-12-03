@@ -51,7 +51,7 @@ func TestKindScoping(t *testing.T) {
 	testKindScoping(t, s, "18181818-1818-1818-1818-181818181818", "19191919-1919-1919-1919-191919191919")
 }
 
-// testKindScoping runs against both backends; tenantA and tenantB must not
+// testKindScoping: tenantA and tenantB must not
 // exist yet. Each getter and filter sees only the kinds and tenants it names.
 func testKindScoping(t *testing.T, s SandboxStore, tenantA, tenantB string) {
 	t.Helper()
@@ -82,7 +82,7 @@ func testKindScoping(t *testing.T, s SandboxStore, tenantA, tenantB string) {
 		}
 	}
 
-	// The Postgres database is shared with other tests, so only the rows of
+	// Other tenants can have rows, so only the rows of
 	// the two tenants count.
 	ids := func(recs []*SandboxRecord) []string {
 		var out []string
@@ -320,7 +320,7 @@ func TestCodeSandboxNames(t *testing.T) {
 	testCodeSandboxNames(t, s, "14141414-1414-1414-1414-141414141414", "15151515-1515-1515-1515-151515151515")
 }
 
-// testCodeSandboxNames runs against both backends; the tenants must not exist yet.
+// testCodeSandboxNames: the tenants must not exist yet.
 func testCodeSandboxNames(t *testing.T, s SandboxStore, tenantA, tenantB string) {
 	t.Helper()
 	now := time.Now().Unix()
@@ -573,7 +573,7 @@ func TestRecordActivity(t *testing.T) {
 	testRecordActivity(t, s, "activity-1")
 }
 
-// testRecordActivity runs against both backends; no id starting with prefix
+// testRecordActivity: no id starting with prefix
 // may exist yet.
 func testRecordActivity(t *testing.T, s SandboxStore, prefix string) {
 	t.Helper()

@@ -1,4 +1,4 @@
-// Package registry tracks registered runners (in memory or in Postgres) and
+// Package registry tracks registered runners in memory and
 // picks a runner for new sandboxes.
 package registry
 

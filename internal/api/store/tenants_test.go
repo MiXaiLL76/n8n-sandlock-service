@@ -68,7 +68,7 @@ func TestUpdateTenantLimits(t *testing.T) {
 	testUpdateTenantLimits(t, s, "77777777-7777-7777-7777-777777777777")
 }
 
-// testUpdateTenantLimits runs against both backends; tenantID must not exist yet.
+// testUpdateTenantLimits: tenantID must not exist yet.
 func testUpdateTenantLimits(t *testing.T, s SandboxStore, tenantID string) {
 	t.Helper()
 	now := time.Now().Unix()
@@ -119,7 +119,7 @@ func TestCreateEnforcesTenantQuota(t *testing.T) {
 	testCreateEnforcesTenantQuota(t, s, "12121212-1212-1212-1212-121212121212")
 }
 
-// testCreateEnforcesTenantQuota runs against both backends; tenantID must not exist yet.
+// testCreateEnforcesTenantQuota: tenantID must not exist yet.
 func testCreateEnforcesTenantQuota(t *testing.T, s SandboxStore, tenantID string) {
 	t.Helper()
 	now := time.Now().Unix()
