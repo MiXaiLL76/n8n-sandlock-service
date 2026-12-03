@@ -88,7 +88,7 @@ func TestRunnerCapsArchiveBody(t *testing.T) {
 	}))
 	defer daemon.Close()
 
-	cfg := &config.Config{APIKeys: map[string]struct{}{"k": {}}, MaxFileBytes: 1024}
+	cfg := &config.Config{MaxFileBytes: 1024}
 	router := NewRouter(&fakeRuntime{daemonURL: daemon.URL}, cfg, metrics.NewRunnerRecorder(false))
 
 	req := authedRequest(context.Background(), http.MethodPost,
@@ -158,7 +158,7 @@ func TestRunnerReadyzFailsWhenRuntimeNotReady(t *testing.T) {
 }
 
 func TestRunnerMetricsEndpointEnabledBypassesAuth(t *testing.T) {
-	cfg := &config.Config{APIKeys: map[string]struct{}{"k": {}}}
+	cfg := &config.Config{}
 	router := NewRouter(&fakeRuntime{}, cfg, metrics.NewRunnerRecorder(true))
 
 	// Warm-up: a request the mux can dispatch so HTTPMiddleware records a series.
@@ -189,7 +189,7 @@ func TestRunnerMetricsEndpointEnabledBypassesAuth(t *testing.T) {
 // A public path with another method is refused before auth and metrics run, so
 // the caller-chosen method never becomes a series.
 func TestRunnerRejectsOtherMethodsOnPublicPaths(t *testing.T) {
-	cfg := &config.Config{APIKeys: map[string]struct{}{"k": {}}}
+	cfg := &config.Config{}
 	router := NewRouter(&fakeRuntime{}, cfg, metrics.NewRunnerRecorder(true))
 
 	for _, path := range []string{"/healthz", "/livez", "/readyz", "/metrics"} {
@@ -215,7 +215,7 @@ func TestRunnerRejectsOtherMethodsOnPublicPaths(t *testing.T) {
 }
 
 func TestRunnerMetricsEndpointDisabledReturns404(t *testing.T) {
-	cfg := &config.Config{APIKeys: map[string]struct{}{"k": {}}}
+	cfg := &config.Config{}
 	router := NewRouter(&fakeRuntime{}, cfg, metrics.NewRunnerRecorder(false))
 
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)

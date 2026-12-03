@@ -16,8 +16,7 @@ import (
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
 const codeCreateBody = `{"name":"scope-1","runtime":"n8n-js","runtimeVersion":"2.42.0","maxConcurrency":2,"memoryMb":1024,"idleTimeoutMs":30000,"maxAgeMs":60000}`
@@ -61,8 +60,9 @@ func TestCreateCodeSandboxIsIdempotentOnName(t *testing.T) {
 		rec.IdleTimeoutMs != 30000 || rec.MaxAgeMs != 60000 || rec.DrainingSince != 0 {
 		t.Fatalf("stored record = %+v", rec)
 	}
-	if want := `{"egress":"none","code_options":{"memory_mb":1024}}`; fake.createOptionsJSON[0] != want {
-		t.Fatalf("create options = %q, want %q", fake.createOptionsJSON[0], want)
+	sent := fake.createOptions[0]
+	if sent.Egress != runnerruntime.EgressNone || sent.CodeOpts == nil || sent.CodeOpts.MemoryMB != 1024 {
+		t.Fatalf("create options = %+v, want egress none and 1024 MB", sent)
 	}
 
 	rr = postCreateCodeSandbox(t, router, tenant.Key.APIKey, codeCreateBody)
@@ -202,41 +202,6 @@ func TestCreateCodeSandboxCountsAgainstQuota(t *testing.T) {
 	}
 }
 
-func TestCreateCodeSandboxRunnerDidNotApplyEgress(t *testing.T) {
-	fake := &fakeSandboxControl{applied: func(string) string { return `{"egress":"public"}` }}
-	router, s, _ := newIdleTestGateway(t, "admin-key", fake)
-	tenant := mintTenantKey(t, router, `{"name":"code"}`)
-
-	if rr := postCreateCodeSandbox(t, router, tenant.Key.APIKey, codeCreateBody); rr.Code != http.StatusBadGateway {
-		t.Fatalf("create: got %d body=%s, want %d", rr.Code, rr.Body.String(), http.StatusBadGateway)
-	}
-	if _, deleted := fake.calls(); len(deleted) != 1 {
-		t.Fatalf("runner deletes = %v, want the rolled back create", deleted)
-	}
-	if stored, _ := s.List(store.SandboxFilter{Kinds: []store.Kind{store.KindCode}, TenantID: tenant.Tenant.ID}); len(stored) != 0 {
-		t.Fatalf("stored %d sandboxes, want none", len(stored))
-	}
-}
-
-// A runner from before code sandboxes ignores the code options and starts a
-// general sandbox. Its echo has no code, so the sandbox is rolled back.
-func TestCreateCodeSandboxRunnerDidNotApplyCode(t *testing.T) {
-	fake := &fakeSandboxControl{applied: func(string) string { return `{"egress":"none"}` }}
-	router, s, _ := newIdleTestGateway(t, "admin-key", fake)
-	tenant := mintTenantKey(t, router, `{"name":"code"}`)
-
-	rr := postCreateCodeSandbox(t, router, tenant.Key.APIKey, codeCreateBody)
-	if rr.Code != http.StatusBadGateway || !strings.Contains(rr.Body.String(), "does not support code sandboxes") {
-		t.Fatalf("create: got %d body=%s, want %d", rr.Code, rr.Body.String(), http.StatusBadGateway)
-	}
-	if _, deleted := fake.calls(); len(deleted) != 1 {
-		t.Fatalf("runner deletes = %v, want the rolled back create", deleted)
-	}
-	if stored, _ := s.List(store.SandboxFilter{Kinds: []store.Kind{store.KindCode}, TenantID: tenant.Tenant.ID}); len(stored) != 0 {
-		t.Fatalf("stored %d sandboxes, want none", len(stored))
-	}
-}
-
 // A runner refuses a code sandbox before it creates anything, so nothing is
 // rolled back or stored.
 func TestCreateCodeSandboxRunnerRefusals(t *testing.T) {
@@ -245,9 +210,9 @@ func TestCreateCodeSandboxRunnerRefusals(t *testing.T) {
 		err      error
 		wantCode int
 	}{
-		{name: "code sandboxes disabled", err: status.Error(codes.FailedPrecondition, "runner does not support code sandboxes"), wantCode: http.StatusBadGateway},
-		{name: "memory over the runner maximum", err: status.Error(codes.InvalidArgument, "memory_mb over the maximum"), wantCode: http.StatusBadRequest},
-		{name: "runner not ready", err: status.Error(codes.Unavailable, "sandbox images not yet available"), wantCode: http.StatusServiceUnavailable},
+		{name: "code sandboxes disabled", err: runnerruntime.ErrCodeSandboxesUnsupported, wantCode: http.StatusBadGateway},
+		{name: "memory over the runner maximum", err: fmt.Errorf("%w: memory over the maximum", runnerruntime.ErrInvalidCreateRequest), wantCode: http.StatusBadRequest},
+		{name: "runner not ready", err: fmt.Errorf("%w: probe failed", runnerruntime.ErrRuntimeNotReady), wantCode: http.StatusServiceUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := &fakeSandboxControl{createErr: tc.err}
@@ -277,7 +242,7 @@ func TestCodePlacementErrorHidesRunnerDetails(t *testing.T) {
 		err  error
 		want error
 	}{
-		{name: "runner error", err: fmt.Errorf("failed to create container: %w", status.Error(codes.Internal, "docker container create registry:5000/code-image"))},
+		{name: "runner error", err: fmt.Errorf("failed to create container: %w", errors.New("start the daemon /var/lib/sandbox/sandboxes/x"))},
 		{name: "dial error", err: fmt.Errorf("failed to create container: %w", errors.New("runnerctl dial: tls: open /etc/runner-tls/ca.crt"))},
 		{name: "no runners", err: registry.ErrNoRunners, want: registry.ErrNoRunners},
 		{name: "runners at capacity", err: errRunnersAtCapacity, want: errRunnersAtCapacity},
@@ -380,8 +345,8 @@ func newCodeTestGateway(t *testing.T, fake *fakeSandboxControl, wrap func(store.
 	cfg.MaxFileBytes = 1024
 	cfg.DefaultMaxSandboxes = 50
 	reg := registry.New(45 * time.Second)
-	reg.Upsert("runner-1", "https://127.0.0.1:9", startFakeRunnerControl(t, fake), true, false, 10, 0, 0)
-	router, err := NewGatewayRouter(wrap(s), cfg, reg, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	reg.Upsert("runner-1", "https://127.0.0.1:9", "127.0.0.1:1", true, false, 10, 0, 0)
+	router, err := NewGatewayRouter(wrap(s), cfg, reg, fake, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}

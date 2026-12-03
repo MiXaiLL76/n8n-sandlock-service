@@ -17,7 +17,7 @@ var ErrCodeSandboxesUnsupported = errors.New("runner does not support code sandb
 // CodeOptions makes a sandbox a code sandbox: it starts from the code image
 // and runs the code daemon.
 type CodeOptions struct {
-	MemoryMB int64 `json:"memory_mb"`
+	MemoryMB int64
 }
 
 func validateCodeSandboxOptions(options *CodeOptions, egress Egress) error {

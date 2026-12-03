@@ -15,12 +15,9 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/runnerctl"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
@@ -162,7 +159,7 @@ type codeCreateResult struct {
 // name on this pod share one create through flight; across pods the store's
 // unique name index decides, and a pod that loses deletes its runner sandbox
 // and returns the one that was saved.
-func handleCreateCodeSandbox(s codeSandboxStore, tenants tenantGetter, reg registry.RunnerRegistry, cfg *config.APIConfig, mrec *metrics.APIRecorder, quota *tenantQuota, flight *singleflight.Group) http.HandlerFunc {
+func handleCreateCodeSandbox(s codeSandboxStore, tenants tenantGetter, reg registry.RunnerRegistry, control SandboxControl, cfg *config.APIConfig, mrec *metrics.APIRecorder, quota *tenantQuota, flight *singleflight.Group) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		success := false
 		defer func() { mrec.ObserveSandboxOp(metrics.OpCreate, success) }()
@@ -219,7 +216,7 @@ func handleCreateCodeSandbox(s codeSandboxStore, tenants tenantGetter, reg regis
 		ran := false
 		v, err, _ := flight.Do(tenantID+"\x00"+req.Name, func() (any, error) {
 			ran = true
-			return createCodeSandbox(shared, s, reg, cfg, mrec, quota, owner, &req, hash)
+			return createCodeSandbox(shared, s, reg, control, cfg, mrec, quota, owner, &req, hash)
 		})
 		if err != nil {
 			writeCodeCreateError(w, err)
@@ -243,19 +240,18 @@ func handleCreateCodeSandbox(s codeSandboxStore, tenants tenantGetter, reg regis
 
 // codePlacementError gives a create error from placeSandbox its response.
 // All errors but the placement sentinels and the runner refusals get a
-// generic message: they can hold runner details, such as the Docker command
-// line or a dial target. placeSandbox has logged them.
+// generic message: they can hold runner details. placeSandbox has logged them.
 func codePlacementError(err error) error {
 	if errors.Is(err, registry.ErrNoRunners) || errors.Is(err, errRunnersAtCapacity) {
 		return err
 	}
-	switch status.Code(err) {
-	case codes.FailedPrecondition:
+	switch {
+	case errors.Is(err, runnerruntime.ErrCodeSandboxesUnsupported):
 		return &codeCreateError{code: http.StatusBadGateway, msg: "runner does not support code sandboxes"}
-	case codes.InvalidArgument:
+	case errors.Is(err, runnerruntime.ErrInvalidCreateRequest):
 		// The request is valid here, so the runner refused memoryMb.
 		return &codeCreateError{code: http.StatusBadRequest, msg: "invalid memoryMb: outside the range the runner allows"}
-	case codes.Unavailable:
+	case errors.Is(err, runnerruntime.ErrRuntimeNotReady):
 		return &codeCreateError{code: http.StatusServiceUnavailable, msg: "runner not ready for code sandboxes, retry", retryAfter: "1"}
 	}
 	return &codeCreateError{code: http.StatusInternalServerError, msg: "failed to create sandbox"}
@@ -269,7 +265,7 @@ type codeSandboxOwner struct {
 
 // createCodeSandbox returns the current code sandbox of the name, or creates
 // it with req's settings.
-func createCodeSandbox(r *http.Request, s codeSandboxStore, reg registry.RunnerRegistry, cfg *config.APIConfig, mrec *metrics.APIRecorder, quota *tenantQuota, owner codeSandboxOwner, req *createCodeSandboxRequest, hash string) (*codeCreateResult, error) {
+func createCodeSandbox(r *http.Request, s codeSandboxStore, reg registry.RunnerRegistry, control SandboxControl, cfg *config.APIConfig, mrec *metrics.APIRecorder, quota *tenantQuota, owner codeSandboxOwner, req *createCodeSandboxRequest, hash string) (*codeCreateResult, error) {
 	ctx := r.Context()
 	tenantID := owner.tenantID
 
@@ -283,7 +279,7 @@ func createCodeSandbox(r *http.Request, s codeSandboxStore, reg registry.RunnerR
 		}
 		// Past its idle window the sandbox is as good as gone, and its name
 		// would keep pointing to it until the sweeper ran.
-		if err := deleteIdleCodeSandbox(ctx, s, reg, cfg, existing); err != nil {
+		if err := deleteIdleCodeSandbox(ctx, s, control, cfg, existing); err != nil {
 			return nil, err
 		}
 	}
@@ -300,49 +296,25 @@ func createCodeSandbox(r *http.Request, s codeSandboxStore, reg registry.RunnerR
 	defer releaseQuota(false)
 
 	sandboxID := generateUUID()
-	requested := runnerruntime.CreateOptions{
+	requested := &runnerruntime.CreateOptions{
 		Egress:   runnerruntime.EgressNone,
 		CodeOpts: &runnerruntime.CodeOptions{MemoryMB: int64(req.MemoryMb)},
 	}
-	createOptionsJSON, err := json.Marshal(requested)
-	if err != nil {
-		return nil, err
-	}
 
 	now := time.Now().Unix()
-	placed, err := placeSandbox(r, reg, cfg, mrec, sandboxID, string(createOptionsJSON),
+	run, err := placeSandbox(r, reg, control, mrec, sandboxID, requested,
 		"tenant_id", tenantID, "kind", store.KindCode)
 	if err != nil {
 		return nil, codePlacementError(err)
 	}
-	run, gresp := placed.run, placed.resp
-	controlAddr := run.ControlGRPCAddr
 	rollbackRunnerCreate := func() {
 		deleteCtx, cancelDelete := context.WithTimeout(ctx, runnerCreateBudget)
-		delErr := runnerctl.DeleteSandbox(deleteCtx, controlAddr, cfg.RunnerAPIKey, runnerControlTLS(cfg), sandboxID)
+		delErr := control.DeleteSandbox(deleteCtx, sandboxID)
 		cancelDelete()
 		if delErr != nil {
 			slog.ErrorContext(ctx, "create code sandbox failed: compensating runner delete, sandbox is untracked",
-				"sandbox_id", sandboxID, "runner_id", run.ID, "runner_control_grpc_addr", controlAddr, "error", delErr)
+				"sandbox_id", sandboxID, "runner_id", run.ID, "error", delErr)
 		}
-	}
-
-	// A runner from before code sandboxes ignores the code options and starts
-	// a general sandbox, so its echo has no code.
-	applied, err := runnerruntime.ParseCreateOptions(gresp.GetAppliedCreateOptionsJson())
-	if err != nil || applied.Egress != requested.Egress {
-		rollbackRunnerCreate()
-		slog.ErrorContext(ctx, "create code sandbox failed: runner did not apply the requested egress",
-			"sandbox_id", sandboxID, "runner_id", run.ID,
-			"applied_create_options_json", gresp.GetAppliedCreateOptionsJson(), "error", err)
-		return nil, &codeCreateError{code: http.StatusBadGateway, msg: "runner did not apply the requested egress"}
-	}
-	if applied.CodeOpts == nil || *applied.CodeOpts != *requested.CodeOpts {
-		rollbackRunnerCreate()
-		slog.ErrorContext(ctx, "create code sandbox failed: runner did not apply the code options",
-			"sandbox_id", sandboxID, "runner_id", run.ID,
-			"applied_create_options_json", gresp.GetAppliedCreateOptionsJson())
-		return nil, &codeCreateError{code: http.StatusBadGateway, msg: "runner does not support code sandboxes"}
 	}
 
 	record := &store.SandboxRecord{
@@ -350,11 +322,10 @@ func createCodeSandbox(r *http.Request, s codeSandboxStore, reg registry.RunnerR
 		Status:                "running",
 		CreatedAt:             now,
 		LastActiveAt:          now,
-		ContainerIP:           gresp.GetContainerIp(),
 		DaemonPort:            8081,
 		RunnerID:              run.ID,
 		RunnerHTTPBase:        strings.TrimRight(run.HTTPBaseURL, "/"),
-		RunnerControlGRPCAddr: controlAddr,
+		RunnerControlGRPCAddr: run.ControlGRPCAddr,
 		TenantID:              tenantID,
 		Ephemeral:             true,
 		Egress:                string(runnerruntime.EgressNone),
@@ -418,10 +389,10 @@ func createCodeSandbox(r *http.Request, s codeSandboxStore, reg registry.RunnerR
 
 // deleteIdleCodeSandbox deletes found, a code sandbox past its idle window,
 // unless it has been deleted or become active since.
-func deleteIdleCodeSandbox(ctx context.Context, s codeSandboxStore, reg registry.RunnerRegistry, cfg *config.APIConfig, found *store.SandboxRecord) error {
+func deleteIdleCodeSandbox(ctx context.Context, s codeSandboxStore, control SandboxControl, cfg *config.APIConfig, found *store.SandboxRecord) error {
 	ctx, cancel := context.WithTimeout(ctx, runnerCreateBudget)
 	defer cancel()
-	_, err := deleteCodeSandbox(ctx, s, reg, cfg, found.ID, func(rec *store.SandboxRecord) bool {
+	_, err := deleteCodeSandbox(ctx, s, control, found.ID, func(rec *store.SandboxRecord) bool {
 		return rec.TenantID == found.TenantID && rec.Name == found.Name &&
 			isPastIdleDeleteWindow(rec, cfg, time.Now().Unix())
 	})

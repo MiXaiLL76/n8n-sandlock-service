@@ -46,11 +46,10 @@ func TestSandboxProxyReapsStoreOnRunnerSandboxGone(t *testing.T) {
 		t.Fatalf("Create() failed: %v", err)
 	}
 
-	router, err := NewGatewayRouter(s, withRunnerTLS(&config.APIConfig{
+	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:      map[string]struct{}{"public-key": {}},
-		RunnerAPIKey: "runner-key",
 		MaxFileBytes: 1024,
-	}), registry.New(45*time.Second), metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -121,11 +120,10 @@ func TestSandboxProxyDoesNotMarkActiveWhenReapDeleteFails(t *testing.T) {
 	}
 
 	activity := NewActivityRecorder(s, nil)
-	router, err := NewGatewayRouter(deleteFailingStore{s}, withRunnerTLS(&config.APIConfig{
+	router, err := NewGatewayRouter(deleteFailingStore{s}, &config.APIConfig{
 		APIKeys:      map[string]struct{}{"public-key": {}},
-		RunnerAPIKey: "runner-key",
 		MaxFileBytes: 1024,
-	}), registry.New(45*time.Second), metrics.NewAPIRecorder(false), activity)
+	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), activity)
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -182,11 +180,10 @@ func TestSandboxProxyKeepsStoreOnRunnerExecutionNotFound(t *testing.T) {
 		t.Fatalf("Create() failed: %v", err)
 	}
 
-	router, err := NewGatewayRouter(s, withRunnerTLS(&config.APIConfig{
+	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:      map[string]struct{}{"public-key": {}},
-		RunnerAPIKey: "runner-key",
 		MaxFileBytes: 1024,
-	}), registry.New(45*time.Second), metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}

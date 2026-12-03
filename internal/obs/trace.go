@@ -12,8 +12,7 @@ import (
 	"strings"
 )
 
-// HeaderTraceparent is the W3C header the API and the runner exchange, both as
-// an HTTP header and as gRPC metadata.
+// HeaderTraceparent is the W3C header the API and the runner exchange.
 const HeaderTraceparent = "traceparent"
 
 const (

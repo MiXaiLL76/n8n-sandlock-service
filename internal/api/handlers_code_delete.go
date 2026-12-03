@@ -9,9 +9,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/runnerctl"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
@@ -19,7 +16,7 @@ import (
 
 // handleDeleteCodeSandbox handles DELETE /code/sandboxes/{id}. It deletes the
 // sandbox, draining or not, and stops all its tasks.
-func handleDeleteCodeSandbox(s codeSandboxStore, reg registry.RunnerRegistry, cfg *config.APIConfig, mrec *metrics.APIRecorder) http.HandlerFunc {
+func handleDeleteCodeSandbox(s codeSandboxStore, control SandboxControl, mrec *metrics.APIRecorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		success := false
 		defer func() { mrec.ObserveSandboxOp(metrics.OpDelete, success) }()
@@ -31,7 +28,7 @@ func handleDeleteCodeSandbox(s codeSandboxStore, reg registry.RunnerRegistry, cf
 		}
 		obs.FieldsFrom(r.Context()).Add("sandbox_id", id)
 
-		deleted, err := deleteCodeSandbox(r.Context(), s, reg, cfg, id, func(rec *store.SandboxRecord) bool {
+		deleted, err := deleteCodeSandbox(r.Context(), s, control, id, func(rec *store.SandboxRecord) bool {
 			return canAccessSandbox(r, rec)
 		})
 		if err != nil {
@@ -53,7 +50,7 @@ func handleDeleteCodeSandbox(s codeSandboxStore, reg registry.RunnerRegistry, cf
 // It deletes all code sandboxes of the caller's tenant that have the name,
 // draining ones too, and stops all their tasks. It tries each sandbox even
 // when one fails, so a retry has less left to do.
-func handleDeleteCodeSandboxByName(s codeSandboxStore, reg registry.RunnerRegistry, cfg *config.APIConfig, mrec *metrics.APIRecorder) http.HandlerFunc {
+func handleDeleteCodeSandboxByName(s codeSandboxStore, control SandboxControl, mrec *metrics.APIRecorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		success := false
 		defer func() { mrec.ObserveSandboxOp(metrics.OpDelete, success) }()
@@ -98,7 +95,7 @@ func handleDeleteCodeSandboxByName(s codeSandboxStore, reg registry.RunnerRegist
 				}
 				break
 			}
-			deleted, err := deleteCodeSandbox(r.Context(), s, reg, cfg, found.ID, func(rec *store.SandboxRecord) bool {
+			deleted, err := deleteCodeSandbox(r.Context(), s, control, found.ID, func(rec *store.SandboxRecord) bool {
 				return rec.TenantID == tenantID && rec.Name == name
 			})
 			if err != nil {
@@ -149,7 +146,7 @@ func (e *codeRunnerDeleteError) Unwrap() error { return e.err }
 // record. It reports whether it deleted the sandbox. Once the delete starts,
 // it goes on without ctx's cancellation, so a caller that goes away does not
 // leave the sandbox half deleted. ctx's deadline still applies.
-func deleteCodeSandbox(ctx context.Context, s codeSandboxStore, reg registry.RunnerRegistry, cfg *config.APIConfig, id string, shouldDelete func(*store.SandboxRecord) bool) (bool, error) {
+func deleteCodeSandbox(ctx context.Context, s codeSandboxStore, control SandboxControl, id string, shouldDelete func(*store.SandboxRecord) bool) (bool, error) {
 	unlock, err := s.LockSandbox(ctx, id)
 	if err != nil {
 		return false, err
@@ -168,7 +165,7 @@ func deleteCodeSandbox(ctx context.Context, s codeSandboxStore, reg registry.Run
 	}
 	deleteCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 	defer cancel()
-	if err := runnerctl.DeleteSandbox(deleteCtx, resolveControlAddr(rec, reg), cfg.RunnerAPIKey, runnerControlTLS(cfg), rec.ID); err != nil {
+	if err := control.DeleteSandbox(deleteCtx, rec.ID); err != nil {
 		return false, &codeRunnerDeleteError{err: err}
 	}
 	if err := s.Delete(rec.ID); err != nil {

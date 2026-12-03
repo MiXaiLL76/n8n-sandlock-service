@@ -4,10 +4,8 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -33,9 +31,17 @@ var ErrSandboxNetworkUnavailable = errors.New("sandbox network unavailable")
 var ErrSandboxNotRunning = errors.New("sandbox not running")
 
 // ErrCapacityExhausted is returned when CreateSandbox refuses a sandbox for want
-// of capacity. The refusal comes before anything is created, which is what lets
-// the API place the same sandbox on another runner.
+// of capacity. The refusal comes before anything is created, so the client
+// can repeat the create.
 var ErrCapacityExhausted = errors.New("runner capacity exhausted")
+
+// ErrInvalidCreateRequest is returned when a create has a sandbox ID or
+// options that the runner does not accept. Nothing is created.
+var ErrInvalidCreateRequest = errors.New("invalid create request")
+
+// ErrRuntimeNotReady is returned when a create comes while the runtime cannot
+// start sandboxes. Nothing is created.
+var ErrRuntimeNotReady = errors.New("runtime not ready")
 
 // Egress is a sandbox's outbound network policy.
 type Egress string
@@ -59,43 +65,27 @@ func ParseEgress(s string) (Egress, error) {
 	return "", fmt.Errorf("invalid egress %q: must be %q or %q", s, EgressPublic, EgressNone)
 }
 
-// CreateOptions holds optional parameters for sandbox creation. It is also the
-// JSON shape of the create RPC's create_options_json field and of its echo in
-// applied_create_options_json.
+// CreateOptions holds optional parameters for sandbox creation.
 type CreateOptions struct {
-	Egress Egress `json:"egress,omitempty"`
+	Egress Egress
 	// CodeOpts is set for a code sandbox.
-	CodeOpts *CodeOptions `json:"code_options,omitempty"`
+	CodeOpts *CodeOptions
 }
 
-// ParseCreateOptions decodes the wire form of CreateOptions. Empty means the
-// defaults; otherwise it must be an object with a valid Egress. Code options
-// need at least codetask.MinSandboxMemoryMB and egress none. The runner's
-// maximum memory is checked by the gRPC layer.
-func ParseCreateOptions(s string) (*CreateOptions, error) {
-	opts := &CreateOptions{}
-	if strings.TrimSpace(s) != "" {
-		// Via &opts so a JSON null shows up as nil rather than as the defaults.
-		if err := json.Unmarshal([]byte(s), &opts); err != nil {
-			return nil, err
-		}
-		if opts == nil {
-			return nil, errors.New("create options: null")
-		}
-	}
-	egress, err := ParseEgress(string(opts.Egress))
+// Validate checks the options and sets an empty Egress to EgressPublic. Code
+// options need at least codetask.MinSandboxMemoryMB and egress none. The
+// maximum memory of the runner is checked by the caller.
+func (o *CreateOptions) Validate() error {
+	egress, err := ParseEgress(string(o.Egress))
 	if err != nil {
-		return nil, err
+		return err
 	}
-	opts.Egress = egress
-	if err := validateCodeSandboxOptions(opts.CodeOpts, opts.Egress); err != nil {
-		return nil, err
-	}
-	return opts, nil
+	o.Egress = egress
+	return validateCodeSandboxOptions(o.CodeOpts, o.Egress)
 }
 
 // BlockEgress reports whether the sandbox gets no egress at all. Options reach a
-// runtime through ParseCreateOptions, so any other value is a bug, not input.
+// runtime through Validate, so any other value is a bug, not input.
 func (o *CreateOptions) BlockEgress() bool {
 	if o == nil {
 		return false

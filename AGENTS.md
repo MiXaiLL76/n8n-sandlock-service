@@ -60,10 +60,6 @@ The version of `github.com/multikernel/sandlock/go` in `go.mod` and
 
 Do not call `Confine` of the sandlock library. Use `Sandbox.Popen` only.
 
-Do not edit the module path in generated `*.pb.go` files with a text
-replacement: the path is in a binary descriptor with a length. Regenerate them
-with `protoc`.
-
 ## When making changes to the API
 
 Always document them into docs/API.md.

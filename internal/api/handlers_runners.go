@@ -1,21 +1,14 @@
 package api
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/runnerctl"
 	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 )
-
-const runnerCordonTimeout = 10 * time.Second
 
 type runnerResponse struct {
 	ID              string `json:"id"`
@@ -66,7 +59,7 @@ type runnerCordonResponse struct {
 // handleSetRunnerCordon serves PUT (cordoned) and DELETE (not cordoned)
 // /admin/runners/{id}/cordon. The runner holds the state; the registry learns
 // it from the heartbeat the runner sends on the change.
-func handleSetRunnerCordon(reg registry.RunnerRegistry, cfg *config.APIConfig, cordoned bool) http.HandlerFunc {
+func handleSetRunnerCordon(reg registry.RunnerRegistry, control SandboxControl, cfg *config.APIConfig, cordoned bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !requireAdminOrScaler(w, r) {
 			return
@@ -88,22 +81,8 @@ func handleSetRunnerCordon(reg registry.RunnerRegistry, cfg *config.APIConfig, c
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(r.Context(), runnerCordonTimeout)
-		defer cancel()
-		got, err := runnerctl.SetCordon(ctx, run.ControlGRPCAddr, cfg.RunnerAPIKey, runnerControlTLS(cfg), id, cordoned)
-		if err != nil {
-			slog.WarnContext(r.Context(), "set runner cordon", "runner_id", id, "cordoned", cordoned, "error", err)
-			switch status.Code(err) {
-			case codes.Unavailable, codes.DeadlineExceeded:
-				writeError(w, http.StatusServiceUnavailable, "runner unavailable")
-			case codes.FailedPrecondition:
-				writeError(w, http.StatusConflict, "another runner now has this runner's address")
-			default:
-				writeError(w, http.StatusBadGateway, "runner did not apply the cordon")
-			}
-			return
-		}
-		fields.Add("cordoned", got)
-		writeJSON(w, http.StatusOK, runnerCordonResponse{ID: id, Cordoned: got})
+		control.SetCordon(cordoned)
+		fields.Add("cordoned", cordoned)
+		writeJSON(w, http.StatusOK, runnerCordonResponse{ID: id, Cordoned: cordoned})
 	}
 }

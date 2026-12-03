@@ -25,11 +25,10 @@ func newActivityTestGateway(t *testing.T, adminKey string) (http.Handler, store.
 	t.Cleanup(func() { _ = s.Close() })
 
 	activity := NewActivityRecorder(s, &config.APIConfig{ActivityWriteInterval: time.Hour})
-	router, err := NewGatewayRouter(s, withRunnerTLS(&config.APIConfig{
+	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:      map[string]struct{}{adminKey: {}},
-		RunnerAPIKey: "runner-key",
 		MaxFileBytes: 1024,
-	}), registry.New(45*time.Second), metrics.NewAPIRecorder(false), activity)
+	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), activity)
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -200,41 +199,6 @@ func TestSandboxProxyDoesNotCountUnreachableRunnerAsActivity(t *testing.T) {
 	}
 	if rec.Status != "stopped" {
 		t.Errorf("status = %q, want stopped", rec.Status)
-	}
-}
-
-// Registration rejects plaintext bases, but rows written before that rule still
-// carry them. Proxying such a row would send the runner API key in the clear,
-// because Transport.TLSClientConfig applies only to https URLs.
-func TestSandboxProxyRefusesPlaintextRunnerBase(t *testing.T) {
-	var upstreamHits atomic.Int64
-	runner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		upstreamHits.Add(1)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer runner.Close()
-
-	router, s := newTestGateway(t, "admin-key")
-
-	const sid = "dddddddd-4444-4444-8444-dddddddddddd"
-	if err := s.Create(&store.SandboxRecord{
-		ID: sid, Status: "running", CreatedAt: 1, LastActiveAt: 1,
-		TenantID: store.AdminTenantID, RunnerHTTPBase: runner.URL,
-		Kind: store.KindGeneral,
-	}); err != nil {
-		t.Fatalf("create sandbox: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "/sandboxes/"+sid+"/files", nil)
-	req.Header.Set("X-Api-Key", "admin-key")
-	rr := httptest.NewRecorder()
-	router.ServeHTTP(rr, req)
-
-	if rr.Code != http.StatusBadGateway {
-		t.Fatalf("proxy returned %d, want %d", rr.Code, http.StatusBadGateway)
-	}
-	if hits := upstreamHits.Load(); hits != 0 {
-		t.Fatalf("expected nothing to reach the plaintext runner, got %d requests", hits)
 	}
 }
 

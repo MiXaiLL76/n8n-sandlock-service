@@ -129,7 +129,6 @@ Metric families include:
 - `sandbox_create_placements_total{role="api",result}` — how each create found a runner that did not refuse it for capacity: `first_choice`, or `retried` after a refusal; or found none: `exhausted` (every runner tried refused) or `no_runner` (none eligible). Whether the create then succeeded is in `sandbox_sandbox_operations_total`.
 - `sandbox_sandboxes_active{role="api"}` — current sandbox count from the store.
 - `sandbox_runners_registered{role="api"}` — runners registered with the API.
-- `sandbox_tls_certificate_expiry_timestamp_seconds{role="api",path}` — expiry of each TLS certificate the API presents, by file.
 - `go_*` and `process_*` — Go runtime and process collectors.
 
 **Response:** `200 OK` with `Content-Type: text/plain; version=0.0.4`.
@@ -249,7 +248,7 @@ Resource limits (memory, CPU, process count) are configured on the runner via en
 }
 ```
 
-**Errors:** `400` invalid request body, supplied id or `egress` value, `403` tenant sandbox quota exceeded (when creates on other API pods filled it first, the runner create is rolled back), `409` if the supplied id is owned by another tenant/admin, exists with a different `egress` than requested, or the tenant was deleted before the sandbox row could be stored (runner create is rolled back), `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` stale sandbox cleanup failed, or the runner did not confirm the requested `egress` (runner create is rolled back), `503` `no_capacity`: no runner is eligible or has room (see above)
+**Errors:** `400` invalid request body, supplied id or `egress` value, `403` tenant sandbox quota exceeded (when creates on other API pods filled it first, the runner create is rolled back), `409` if the supplied id is owned by another tenant/admin, exists with a different `egress` than requested, or the tenant was deleted before the sandbox row could be stored (runner create is rolled back), `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` stale sandbox cleanup failed, `503` `no_capacity`: no runner is eligible or has room (see above)
 
 **Examples:**
 
@@ -899,7 +898,7 @@ With a tenant key, the sandbox counts toward the tenant's `max_sandboxes` quota.
 }
 ```
 
-**Errors:** `400` invalid request body, or `memoryMb` outside the range the runner allows, `401` missing or unknown API key, `403` provisioner or scaler key, or tenant sandbox quota exceeded, `409` `sandbox_settings_mismatch` or tenant deleted, `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` the runner does not support code sandboxes, the runner did not confirm egress `none`, or deleting a sandbox past its idle window failed, `503` `no_capacity`, the runner is not ready for code sandboxes (retry), or the name moved to another sandbox during the create (retry)
+**Errors:** `400` invalid request body, or `memoryMb` outside the range the runner allows, `401` missing or unknown API key, `403` provisioner or scaler key, or tenant sandbox quota exceeded, `409` `sandbox_settings_mismatch` or tenant deleted, `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` the runner does not support code sandboxes, or deleting a sandbox past its idle window failed, `503` `no_capacity`, the runner is not ready for code sandboxes (retry), or the name moved to another sandbox during the create (retry)
 
 **Example:**
 
@@ -1175,7 +1174,7 @@ Admin or scaler. `PUT` cordons the runner: it gets no new sandboxes and keeps se
 {"id": "runner-1", "cordoned": true}
 ```
 
-**Errors:** `403` provisioner or tenant key, `404` unknown runner, `409` another runner now has its address, `502` the runner did not apply it, `503` the runner is unreachable or has stopped heartbeating
+**Errors:** `403` provisioner or tenant key, `404` unknown runner, `503` the runner has stopped heartbeating
 
 **Example:**
 

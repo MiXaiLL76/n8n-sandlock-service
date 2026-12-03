@@ -55,7 +55,7 @@ func codeSandboxProxyHandler(s codeSandboxStore, cfg *config.APIConfig, transpor
 			fields := obs.FieldsFrom(r.Context())
 			fields.Add("sandbox_id", id, "runner_id", rec.RunnerID)
 
-			u, ok := runnerTarget(w, rec, cfg.LocalRunner)
+			u, ok := runnerTarget(w, rec)
 			if !ok {
 				return
 			}
@@ -71,7 +71,7 @@ func codeSandboxProxyHandler(s codeSandboxStore, cfg *config.APIConfig, transpor
 			runnerURL.RawPath = ""
 			out.URL = &runnerURL
 
-			proxy := newRunnerReverseProxy(u, cfg.RunnerAPIKey, transport, runnerResponseHook(s, activity, rec, fields))
+			proxy := newRunnerReverseProxy(u, transport, runnerResponseHook(s, activity, rec, fields))
 			modifyResponse, errorHandler := proxy.ModifyResponse, proxy.ErrorHandler
 			proxy.ModifyResponse = func(resp *http.Response) error {
 				if resp.StatusCode >= 300 {

@@ -33,7 +33,7 @@ func TestRunnerProxiesTaskToDaemon(t *testing.T) {
 	}))
 	defer daemon.Close()
 
-	cfg := &config.Config{APIKeys: map[string]struct{}{"k": {}}, MaxTaskInputBytes: 1024}
+	cfg := &config.Config{MaxTaskInputBytes: 1024}
 	router := NewRouter(&fakeRuntime{daemonURL: daemon.URL}, cfg, metrics.NewRunnerRecorder(false))
 
 	req := authedRequest(context.Background(), http.MethodPost, "/sandboxes/"+proxyTestSandboxID+"/tasks", "parts")
@@ -74,7 +74,7 @@ func TestRunnerCapsTaskBody(t *testing.T) {
 		}))
 		defer daemon.Close()
 
-		cfg := &config.Config{APIKeys: map[string]struct{}{"k": {}}, MaxFileBytes: 1 << 20, MaxTaskInputBytes: 1024}
+		cfg := &config.Config{MaxFileBytes: 1 << 20, MaxTaskInputBytes: 1024}
 		router := NewRouter(&fakeRuntime{daemonURL: daemon.URL}, cfg, metrics.NewRunnerRecorder(false))
 
 		req := authedRequest(context.Background(), http.MethodPost, "/sandboxes/"+proxyTestSandboxID+"/tasks", strings.Repeat("x", int(tc.size)))

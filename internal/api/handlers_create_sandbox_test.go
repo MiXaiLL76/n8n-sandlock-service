@@ -13,13 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
 func mintTenantKey(t *testing.T, router http.Handler, body string) createTenantResponse {
@@ -227,11 +225,11 @@ func newIdleTestGatewayPods(t *testing.T, adminKey string, fake *fakeSandboxCont
 	cfg.DefaultMaxSandboxes = 50
 
 	reg := registry.New(45 * time.Second)
-	reg.Upsert("runner-1", "https://127.0.0.1:9", startFakeRunnerControl(t, fake), true, false, 10, 0, 0)
+	reg.Upsert("runner-1", "https://127.0.0.1:9", "127.0.0.1:1", true, false, 10, 0, 0)
 
 	routers := make([]http.Handler, pods)
 	for i := range routers {
-		routers[i], err = NewGatewayRouter(s, cfg, reg, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+		routers[i], err = NewGatewayRouter(s, cfg, reg, fake, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
 		if err != nil {
 			t.Fatalf("create gateway router: %v", err)
 		}
@@ -342,16 +340,12 @@ func TestCreateSandboxFreesQuotaSlotWhenCreateEnds(t *testing.T) {
 		{name: "runner error", want: http.StatusInternalServerError, fail: func(f *fakeSandboxControl, _ store.SandboxStore, _ string) func() {
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			f.createErr = status.Error(codes.Internal, "runner broke")
+			f.createErr = errors.New("runner broke")
 			return func() {
 				f.mu.Lock()
 				defer f.mu.Unlock()
 				f.createErr = nil
 			}
-		}},
-		{name: "egress not applied", want: http.StatusBadGateway, fail: func(f *fakeSandboxControl, _ store.SandboxStore, _ string) func() {
-			f.applied = func(string) string { return `{"egress":"none"}` }
-			return func() { f.applied = nil }
 		}},
 		{name: "refused when saving", want: http.StatusForbidden, fail: func(f *fakeSandboxControl, s store.SandboxStore, tenantID string) func() {
 			// Saved meanwhile, as by another API pod.
@@ -433,13 +427,13 @@ func TestCreateSandboxCountsUnclearSaveAsSaved(t *testing.T) {
 				t.Fatalf("create tenant: %v", err)
 			}
 			reg := registry.New(45 * time.Second)
-			reg.Upsert("runner-1", "https://127.0.0.1:9", startFakeRunnerControl(t, &fakeSandboxControl{}), true, false, 10, 0, 0)
+			reg.Upsert("runner-1", "https://127.0.0.1:9", "127.0.0.1:1", true, false, 10, 0, 0)
 			q := newTenantQuota(countTenantSandboxes(s))
 			// Keeps the tenant's entry, and so its counts, after the create.
 			hold, _, _ := q.reserve(tenantID, 2)
 			defer hold(false)
 
-			h := handleCreateSandbox(createErrStore{SandboxStore: s, save: tc.save, err: tc.err}, s, reg, idleSweepConfig(), metrics.NewAPIRecorder(false), q)
+			h := handleCreateSandbox(createErrStore{SandboxStore: s, save: tc.save, err: tc.err}, s, reg, &fakeSandboxControl{}, idleSweepConfig(), metrics.NewAPIRecorder(false), q)
 			req := httptest.NewRequest(http.MethodPost, "/sandboxes", nil)
 			req = req.WithContext(withAuthIdentity(req.Context(), authIdentity{Role: roleTenant, TenantID: tenantID}))
 			rr := httptest.NewRecorder()
@@ -617,7 +611,7 @@ func TestCreateSandboxStoreFailureDeletesRunnerSandbox(t *testing.T) {
 func TestCreateSandboxStoreFailureLogsFailedRunnerDelete(t *testing.T) {
 	logs := captureLogs(t)
 	fake := &fakeSandboxControl{}
-	fake.failDeletes(status.Error(codes.Unavailable, "runner busy"))
+	fake.failDeletes(errors.New("runner busy"))
 	createWithTenantDeletedMidCreate(t, fake, nil)
 
 	for _, event := range logs() {
@@ -660,7 +654,7 @@ func TestCreateSandboxPersistsEphemeral(t *testing.T) {
 	}
 }
 
-// The egress mode reaches the runner in create_options_json, is stored, and is echoed
+// The egress mode reaches the runner in the create options, is stored, and is echoed
 // on create and on a reconnect to the same id; an unknown value is refused
 // before anything is created.
 func TestCreateSandboxEgress(t *testing.T) {
@@ -683,10 +677,10 @@ func TestCreateSandboxEgress(t *testing.T) {
 		t.Fatalf("stored row = %+v err=%v, want egress none", rec, err)
 	}
 	ctl.mu.Lock()
-	sent := append([]string(nil), ctl.createOptionsJSON...)
+	sent := append([]runnerruntime.CreateOptions(nil), ctl.createOptions...)
 	ctl.mu.Unlock()
-	if len(sent) != 1 || sent[0] != `{"egress":"none"}` {
-		t.Fatalf("runner create_options_json = %q, want [{\"egress\":\"none\"}]", sent)
+	if len(sent) != 1 || sent[0] != (runnerruntime.CreateOptions{Egress: runnerruntime.EgressNone}) {
+		t.Fatalf("runner create options = %+v, want one with egress none", sent)
 	}
 
 	// Reconnecting to the id reports the mode it was created with.
@@ -701,10 +695,10 @@ func TestCreateSandboxEgress(t *testing.T) {
 		t.Fatalf("default create: got %d body=%s, want 201 with egress public", rr.Code, rr.Body.String())
 	}
 	ctl.mu.Lock()
-	last := ctl.createOptionsJSON[len(ctl.createOptionsJSON)-1]
+	last := ctl.createOptions[len(ctl.createOptions)-1]
 	ctl.mu.Unlock()
-	if last != `{"egress":"public"}` {
-		t.Fatalf("default create_options_json = %q, want {\"egress\":\"public\"}", last)
+	if last != (runnerruntime.CreateOptions{Egress: runnerruntime.EgressPublic}) {
+		t.Fatalf("default create options = %+v, want egress public", last)
 	}
 
 	before, _ := s.Count(store.KindFilter(store.AllKinds()...))
@@ -786,49 +780,6 @@ func TestCreateSandboxReconnectRefusesOtherEgress(t *testing.T) {
 	}
 }
 
-// A sandbox is only tracked when the runner confirms the egress asked for. A
-// runner from before egress modes confirms nothing and applied public, so it can
-// still serve public sandboxes but not none; a runner reporting a different mode
-// is refused too. Either way the runner create is undone and nothing is stored.
-func TestCreateSandboxRefusesUnconfirmedEgress(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		applied func(string) string
-		body    string
-		want    int
-	}{
-		{name: "old runner, none", applied: func(string) string { return "" }, body: `{"egress":"none"}`, want: http.StatusBadGateway},
-		{name: "old runner, public", applied: func(string) string { return "" }, body: `{"egress":"public"}`, want: http.StatusCreated},
-		{name: "runner applied public for none", applied: func(string) string { return `{"egress":"public"}` }, body: `{"egress":"none"}`, want: http.StatusBadGateway},
-		{name: "runner applied none for public", applied: func(string) string { return `{"egress":"none"}` }, body: `{"egress":"public"}`, want: http.StatusBadGateway},
-		{name: "unreadable echo", applied: func(string) string { return `{"egress":` }, body: `{"egress":"public"}`, want: http.StatusBadGateway},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctl := &fakeSandboxControl{applied: tc.applied}
-			router, s, _ := newIdleTestGateway(t, "admin-key", ctl)
-
-			rr := postCreateSandbox(t, router, "admin-key", tc.body)
-			if rr.Code != tc.want {
-				t.Fatalf("expected %d, got %d body=%s", tc.want, rr.Code, rr.Body.String())
-			}
-			n, _ := s.Count(store.KindFilter(store.AllKinds()...))
-			_, deleted := ctl.calls()
-			if tc.want == http.StatusCreated {
-				if n != 1 || len(deleted) != 0 {
-					t.Fatalf("stored %d sandboxes, runner deletes %v; want 1 and none", n, deleted)
-				}
-				return
-			}
-			if n != 0 {
-				t.Fatalf("stored %d sandboxes, want none", n)
-			}
-			if len(deleted) != 1 {
-				t.Fatalf("runner deletes = %v, want the refused sandbox removed", deleted)
-			}
-		})
-	}
-}
-
 func TestGetSandboxFencesEphemeralAtStopWindow(t *testing.T) {
 	router, s, cfg := newIdleTestGateway(t, "admin-key", &fakeSandboxControl{})
 
@@ -842,7 +793,7 @@ func TestGetSandboxFencesEphemeralAtStopWindow(t *testing.T) {
 
 	now := time.Now()
 	fresh := "77777777-7777-4777-8777-777777777777"
-	seedRunningSandbox(t, s, fresh, "", now.Unix(), true)
+	seedRunningSandbox(t, s, fresh, now.Unix(), true)
 	if rr := get(fresh); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"ephemeral":true`) {
 		t.Fatalf("fresh ephemeral GET: got %d body=%s, want 200 with ephemeral true", rr.Code, rr.Body.String())
 	}
@@ -851,13 +802,73 @@ func TestGetSandboxFencesEphemeralAtStopWindow(t *testing.T) {
 	stale := now.Add(-cfg.IdleStopAfter - activityLag(cfg) - time.Second).Unix()
 	staleEphemeral := "88888888-8888-4888-8888-888888888888"
 	staleRegular := "99999999-9999-4999-8999-999999999999"
-	seedRunningSandbox(t, s, staleEphemeral, "", stale, true)
-	seedRunningSandbox(t, s, staleRegular, "", stale, false)
+	seedRunningSandbox(t, s, staleEphemeral, stale, true)
+	seedRunningSandbox(t, s, staleRegular, stale, false)
 
 	if rr := get(staleEphemeral); rr.Code != http.StatusNotFound {
 		t.Fatalf("stale ephemeral GET: got %d body=%s, want 404", rr.Code, rr.Body.String())
 	}
 	if rr := get(staleRegular); rr.Code != http.StatusOK {
 		t.Fatalf("stale regular GET: got %d body=%s, want 200 (only past the stop window)", rr.Code, rr.Body.String())
+	}
+}
+
+// assertNoCapacity checks the answer to a create the runner refused for
+// capacity: a 503 the client may repeat, with the reason that says nothing
+// was created.
+func assertNoCapacity(t *testing.T, rr *httptest.ResponseRecorder) {
+	t.Helper()
+	if rr.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected %d, got %d body=%s", http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+	}
+	if got := rr.Header().Get("Retry-After"); got != capacityRetryAfter {
+		t.Errorf("Retry-After = %q, want %q", got, capacityRetryAfter)
+	}
+	var body APIError
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v body=%s", err, rr.Body.String())
+	}
+	if body.Reason != reasonNoCapacity || body.Code != http.StatusServiceUnavailable {
+		t.Errorf("body = %+v, want reason %q and code 503", body, reasonNoCapacity)
+	}
+}
+
+func assertNothingStored(t *testing.T, s store.SandboxStore) {
+	t.Helper()
+	if n, err := s.Count(store.KindFilter(store.AllKinds()...)); err != nil || n != 0 {
+		t.Fatalf("stored %d sandboxes (err=%v), want none", n, err)
+	}
+}
+
+// A runner at capacity refuses before it creates anything, so nothing is
+// stored and there is nothing to clean up.
+func TestCreateSandboxRunnerAtCapacity(t *testing.T) {
+	full := &fakeSandboxControl{createErr: fmt.Errorf("sandlock: %w", runnerruntime.ErrCapacityExhausted)}
+	router, s, _ := newIdleTestGateway(t, "admin-key", full)
+
+	assertNoCapacity(t, postCreateSandbox(t, router, "admin-key", ""))
+	if full.creates() != 1 {
+		t.Fatalf("creates = %d, want 1", full.creates())
+	}
+	if _, deleted := full.calls(); len(deleted) != 0 {
+		t.Fatalf("deletes on the refusing runner = %v, want none", deleted)
+	}
+	assertNothingStored(t, s)
+}
+
+// Only a capacity refusal tells the client that nothing was created. Any
+// other runner error is a 500.
+func TestCreateSandboxRunnerErrorIsNotACapacityRefusal(t *testing.T) {
+	for _, createErr := range []error{errors.New("boom"), context.DeadlineExceeded, runnerruntime.ErrRuntimeNotReady} {
+		t.Run(createErr.Error(), func(t *testing.T) {
+			failing := &fakeSandboxControl{createErr: createErr}
+			router, s, _ := newIdleTestGateway(t, "admin-key", failing)
+
+			rr := postCreateSandbox(t, router, "admin-key", "")
+			if rr.Code != http.StatusInternalServerError {
+				t.Fatalf("expected %d, got %d body=%s", http.StatusInternalServerError, rr.Code, rr.Body.String())
+			}
+			assertNothingStored(t, s)
+		})
 	}
 }

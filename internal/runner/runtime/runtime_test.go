@@ -1,8 +1,6 @@
 package runtime
 
 import (
-	"encoding/json"
-	"reflect"
 	"testing"
 )
 
@@ -33,26 +31,25 @@ func TestBlockEgressPanicsOnUnvalidatedValue(t *testing.T) {
 	(&CreateOptions{Egress: "allow-all"}).BlockEgress()
 }
 
-func FuzzParseCreateOptions(fuzz *testing.F) {
-	fuzz.Add("")
-	fuzz.Add(`{"egress":"none"}`)
-	fuzz.Add(`{"egress":"allow-all"}`)
-	fuzz.Add(`{"egress":`)
-	fuzz.Fuzz(func(t *testing.T, input string) {
-		opts, err := ParseCreateOptions(input)
-		if err != nil {
-			return
+// Validate sets the default egress and refuses a value it does not know.
+func TestValidateEgress(t *testing.T) {
+	for _, tc := range []struct {
+		egress  Egress
+		want    Egress
+		wantErr bool
+	}{
+		{egress: "", want: EgressPublic},
+		{egress: EgressPublic, want: EgressPublic},
+		{egress: EgressNone, want: EgressNone},
+		{egress: "allow-all", wantErr: true},
+	} {
+		options := CreateOptions{Egress: tc.egress}
+		err := options.Validate()
+		if (err != nil) != tc.wantErr {
+			t.Errorf("Validate() with egress %q: error = %v, want an error: %v", tc.egress, err, tc.wantErr)
 		}
-		if opts.Egress != EgressPublic && opts.Egress != EgressNone {
-			t.Fatalf("ParseCreateOptions(%q) accepted egress %q", input, opts.Egress)
+		if err == nil && options.Egress != tc.want {
+			t.Errorf("Validate() with egress %q set %q, want %q", tc.egress, options.Egress, tc.want)
 		}
-		encoded, err := json.Marshal(opts)
-		if err != nil {
-			t.Fatalf("marshal %+v: %v", opts, err)
-		}
-		again, err := ParseCreateOptions(string(encoded))
-		if err != nil || !reflect.DeepEqual(again, opts) {
-			t.Fatalf("ParseCreateOptions(%q) = %+v, %v; want %+v", encoded, again, err, opts)
-		}
-	})
+	}
 }

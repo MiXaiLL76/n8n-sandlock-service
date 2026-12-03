@@ -2,8 +2,6 @@ package runner
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -69,7 +67,7 @@ type limitTestRunner struct {
 func newLimitTestRunner(t *testing.T, tune func(*config.Config)) *limitTestRunner {
 	t.Helper()
 	d := newBlockingDaemon(t)
-	cfg := &config.Config{APIKeys: map[string]struct{}{"k": {}}, MaxFileBytes: 1 << 20}
+	cfg := &config.Config{MaxFileBytes: 1 << 20}
 	tune(cfg)
 	rec := metrics.NewRunnerRecorder(true)
 	return &limitTestRunner{router: NewRouter(&fakeRuntime{daemonURL: d.URL}, cfg, rec), daemon: d, rec: rec}
@@ -79,8 +77,6 @@ func newLimitTestRunner(t *testing.T, tune func(*config.Config)) *limitTestRunne
 // certificate and the runner API key.
 func authedRequest(ctx context.Context, method, path, body string) *http.Request {
 	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
-	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{}}}
-	req.Header.Set("X-Api-Key", "k")
 	return req
 }
 

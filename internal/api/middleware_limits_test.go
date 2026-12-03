@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -87,13 +85,12 @@ func newLimitTestGateway(t *testing.T, runner *blockingRunner, tune func(*config
 
 	cfg := &config.APIConfig{
 		APIKeys:             map[string]struct{}{"admin-key": {}},
-		RunnerAPIKey:        "runner-key",
 		MaxFileBytes:        1024,
 		DefaultMaxSandboxes: 50,
 	}
 	tune(cfg)
 	rec := metrics.NewAPIRecorder(true)
-	router, err := NewGatewayRouter(s, withRunnerTLS(cfg), registry.New(45*time.Second), rec, NewActivityRecorder(s, nil))
+	router, err := NewGatewayRouter(s, cfg, registry.New(45*time.Second), &fakeSandboxControl{}, rec, NewActivityRecorder(s, nil))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -253,44 +250,4 @@ func TestTenantLimitFreesSlotWhenClientDisconnects(t *testing.T) {
 
 	disconnect()
 	g.hold(t, runner, 1, http.MethodPost, sandboxA+"/executions", g.keyA)
-}
-
-// The runner's HTTPS listener and the API's transport negotiate HTTP/2, so
-// the API holds a few connections to each runner however many requests are in
-// progress. The runner's file-descriptor budget in docs/configuration.md
-// counts requests and leaves these connections to its headroom. The server
-// here is built the way internal/runner/app builds the runner's: a tls.Config
-// without NextProtos, served by ServeTLS.
-func TestRunnerHopUsesHTTP2(t *testing.T) {
-	pki := testRunnerPKI()
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	srv := &http.Server{
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
-		TLSConfig: &tls.Config{
-			Certificates: []tls.Certificate{pki.serverCert},
-			ClientAuth:   tls.VerifyClientCertIfGiven,
-			ClientCAs:    pki.caPool,
-			MinVersion:   tls.VersionTLS12,
-		},
-	}
-	go func() { _ = srv.ServeTLS(lis, "", "") }()
-	t.Cleanup(func() { _ = srv.Close() })
-
-	rt, err := newRunnerTransport(withRunnerTLS(&config.APIConfig{}))
-	if err != nil {
-		t.Fatalf("build transport: %v", err)
-	}
-	tr := rt.(*http.Transport)
-	tr.Proxy = nil
-	resp, err := (&http.Client{Transport: tr}).Get("https://" + lis.Addr().String() + "/")
-	if err != nil {
-		t.Fatalf("request: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.ProtoMajor != 2 {
-		t.Fatalf("API to runner negotiated %s, want HTTP/2", resp.Proto)
-	}
 }

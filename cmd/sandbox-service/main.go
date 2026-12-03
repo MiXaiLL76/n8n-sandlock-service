@@ -21,7 +21,6 @@ import (
 	"github.com/mixaill76/n8n-sandlock-service/internal/api"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/runnerctl"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
 	"github.com/mixaill76/n8n-sandlock-service/internal/inprocess"
@@ -60,17 +59,15 @@ func main() {
 }
 
 func run(logLevel *slog.LevelVar) error {
-	cfg, err := config.LoadLocalAPI()
+	cfg, err := config.LoadAPI()
 	if err != nil {
 		return err
 	}
 	logLevel.Set(cfg.LogLevel)
-	runnerConfig, err := runnerconfig.LoadLocal()
+	runnerConfig, err := runnerconfig.Load()
 	if err != nil {
 		return err
 	}
-	// The API knows the runner by this ID, also for cordon calls.
-	runnerConfig.RunnerID = localRunnerID
 	// One data dir is enough: the database and the sandboxes are in it.
 	if envvar.Get("SANDBOX_RUNNER_DATA_DIR") == "" {
 		runnerConfig.DataDir = cfg.DataDir
@@ -120,7 +117,7 @@ func run(logLevel *slog.LevelVar) error {
 			slog.Error("runner server", "error", err)
 		}
 	}()
-	runnerctl.UseLocal(&runner.SandboxControlGRPC{Runtime: runtime, Cfg: runnerConfig, Rec: runnerRecorder, Cordon: cordonState})
+	control := &runner.Control{Runtime: runtime, Config: runnerConfig, Metrics: runnerRecorder, Cordon: cordonState}
 
 	runners := registry.NewMemory(cfg.HeartbeatGrace)
 	registerLocalRunner(ctx, runners, runtime, cordonState)
@@ -154,7 +151,7 @@ func run(logLevel *slog.LevelVar) error {
 	api.LogIdleSweepConfig(cfg)
 	sweepContext, cancelSweep := context.WithCancel(context.Background())
 	defer cancelSweep()
-	api.StartIdleSweeper(sweepContext, sandboxStore, runners, cfg)
+	api.StartIdleSweeper(sweepContext, sandboxStore, runners, control, cfg)
 
 	// Stopped after the HTTP server has drained, so open streams count until
 	// then. On stop it writes the activity it has collected one more time.
@@ -170,7 +167,7 @@ func run(logLevel *slog.LevelVar) error {
 	// The idle timeout is below that of the runner server, so the client
 	// never picks a connection that the server is closing.
 	runnerTransport := &http.Transport{DialContext: runnerListener.Dial, MaxIdleConnsPerHost: 64, IdleConnTimeout: 60 * time.Second}
-	handler, err := api.NewGatewayRouter(sandboxStore, cfg, runners, recorder, activity, api.WithRunnerTransport(runnerTransport))
+	handler, err := api.NewGatewayRouter(sandboxStore, cfg, runners, control, recorder, activity, api.WithRunnerTransport(runnerTransport))
 	if err != nil {
 		return err
 	}

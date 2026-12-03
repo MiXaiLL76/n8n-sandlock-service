@@ -29,13 +29,12 @@ func newProvisionerGateway(t *testing.T) (http.Handler, store.SandboxStore) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 
-	router, err := NewGatewayRouter(s, withRunnerTLS(&config.APIConfig{
+	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:             map[string]struct{}{provAdminKey: {}},
 		ProvisionerKeys:     map[string]struct{}{provKey: {}},
-		RunnerAPIKey:        "runner-key",
 		MaxFileBytes:        1024,
 		DefaultMaxSandboxes: provMaxDflt,
-	}), registry.New(45*time.Second), metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -324,11 +323,11 @@ func TestSandboxHandlersRejectUnknownRoleWithoutMiddleware(t *testing.T) {
 		t.Fatalf("create store: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	cfg := withRunnerTLS(&config.APIConfig{DefaultMaxSandboxes: provMaxDflt})
+	cfg := &config.APIConfig{DefaultMaxSandboxes: provMaxDflt}
 
 	for name, h := range map[string]http.Handler{
 		"list":   handleListSandboxes(s),
-		"create": handleCreateSandbox(s, s, registry.New(45*time.Second), cfg, metrics.NewAPIRecorder(false), newTenantQuota(countTenantSandboxes(s))),
+		"create": handleCreateSandbox(s, s, registry.New(45*time.Second), &fakeSandboxControl{}, cfg, metrics.NewAPIRecorder(false), newTenantQuota(countTenantSandboxes(s))),
 	} {
 		method := http.MethodGet
 		if name == "create" {

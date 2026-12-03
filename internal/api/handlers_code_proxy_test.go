@@ -41,7 +41,7 @@ func newCodeProxyTestGateway(t *testing.T) (http.Handler, store.SandboxStore, *A
 	cfg.CodeSandboxesEnabled = true
 	cfg.ActivityWriteInterval = time.Hour
 	activity := NewActivityRecorder(s, cfg)
-	router, err := NewGatewayRouter(s, cfg, registry.New(45*time.Second), metrics.NewAPIRecorder(false), activity)
+	router, err := NewGatewayRouter(s, cfg, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), activity)
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -93,8 +93,8 @@ func TestCodeTaskIsProxiedToRunner(t *testing.T) {
 	if want := "/sandboxes/" + codeProxySandboxID + "/tasks"; gotPath != want {
 		t.Errorf("runner path = %q, want %q", gotPath, want)
 	}
-	if gotKey != "runner-key" {
-		t.Errorf("runner X-Api-Key = %q, want the runner key, not the tenant's", gotKey)
+	if gotKey != "" {
+		t.Errorf("runner X-Api-Key = %q, want none: the key of the tenant stays in the API", gotKey)
 	}
 	if gotContentType != taskTestContentType || gotBody != "parts" {
 		t.Errorf("runner got Content-Type %q body %q", gotContentType, gotBody)
@@ -379,15 +379,5 @@ func TestCodeTaskDropsSandboxTheRunnerNoLongerKnows(t *testing.T) {
 	}
 	if rec != nil {
 		t.Fatal("record kept after the runner reported the sandbox gone")
-	}
-}
-
-// Over plain http the runner API key would travel in the clear.
-func TestCodeTaskRefusesNonHTTPSRunner(t *testing.T) {
-	router, s, _ := newCodeProxyTestGateway(t)
-	createCodeProxySandbox(t, s, codeProxySandboxID, store.AdminTenantID, "http://127.0.0.1:9", store.KindCode, time.Now().Unix())
-
-	if rr := postTask(router, codeProxySandboxID, "admin-key", "parts"); rr.Code != http.StatusBadGateway {
-		t.Fatalf("status = %d, want 502: %s", rr.Code, rr.Body.String())
 	}
 }

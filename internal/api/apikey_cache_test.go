@@ -283,16 +283,15 @@ func newCachingTestGateways(t *testing.T, pods int) ([]http.Handler, *keyLookupC
 	t.Cleanup(func() { _ = s.Close() })
 	cs := &keyLookupCountingStore{SandboxStore: s}
 
-	cfg := withRunnerTLS(&config.APIConfig{
+	cfg := &config.APIConfig{
 		APIKeys:             map[string]struct{}{"admin-key": {}},
-		RunnerAPIKey:        "runner-key",
 		MaxFileBytes:        1024,
 		DefaultMaxSandboxes: 50,
 		APIKeyCacheTTL:      time.Minute,
-	})
+	}
 	routers := make([]http.Handler, pods)
 	for i := range routers {
-		routers[i], err = NewGatewayRouter(cs, cfg, registry.New(45*time.Second), metrics.NewAPIRecorder(false), NewActivityRecorder(cs, nil))
+		routers[i], err = NewGatewayRouter(cs, cfg, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(cs, nil))
 		if err != nil {
 			t.Fatalf("create gateway router: %v", err)
 		}
@@ -405,12 +404,11 @@ func TestRevokeClearsTheCacheEvenWhenTheStoreReportsAnError(t *testing.T) {
 	routers, cs := newCachingTestGateways(t, 1)
 	created := mintTenantKey(t, routers[0], `{"name":"acme"}`)
 	s := revokeErrStore{cs}
-	router, err := NewGatewayRouter(s, withRunnerTLS(&config.APIConfig{
+	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:        map[string]struct{}{"admin-key": {}},
-		RunnerAPIKey:   "runner-key",
 		MaxFileBytes:   1024,
 		APIKeyCacheTTL: time.Minute,
-	}), registry.New(45*time.Second), metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}

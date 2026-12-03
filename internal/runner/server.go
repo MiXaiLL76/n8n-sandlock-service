@@ -1,5 +1,5 @@
-// Package runner is the runtime-agnostic runner process: the HTTP router the API
-// proxies sandbox requests to, and the SandboxControl gRPC server.
+// Package runner is the runner of the process: the HTTP router the API proxies
+// sandbox requests to, and the lifecycle calls the API makes on the runtime.
 package runner
 
 import (
@@ -10,9 +10,13 @@ import (
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/limits"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	"github.com/mixaill76/n8n-sandlock-service/internal/probes"
 	"github.com/mixaill76/n8n-sandlock-service/internal/runner/config"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
+
+// publicPaths skip the access log.
+var publicPaths = probes.New("/healthz", "/livez", "/readyz", "/metrics")
 
 // NewRouter creates the HTTP handler for sandbox operations. If rec is
 // enabled, its /metrics handler is mounted and HTTPMiddleware wraps the chain.
@@ -81,10 +85,8 @@ func NewRouter(rt runnerruntime.Runtime, cfg *config.Config, rec *metrics.Runner
 	if rec.Enabled() {
 		handler = metrics.HTTPMiddleware(rec)(handler)
 	}
-	// A local runner has no listener: only the API of the process calls it.
-	if !cfg.Local {
-		handler = AuthMiddleware(cfg.APIKeys)(handler)
-	}
+	// No authentication: the runner has no listener, and only the API of the
+	// process calls it.
 	handler = publicPaths.RejectOtherMethods(handler)
 	handler = LoggingMiddleware(handler)
 	handler = RecoveryMiddleware(handler)

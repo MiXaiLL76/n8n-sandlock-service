@@ -13,15 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
 	"github.com/google/uuid"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/runnerctl"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
-	"github.com/mixaill76/n8n-sandlock-service/internal/grpctls"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
@@ -48,47 +43,6 @@ type tenantGetter interface {
 	GetTenant(id string) (*store.Tenant, error)
 }
 
-// newRunnerTransport builds the transport the API uses to reach runner HTTP
-// listeners, presenting the same client certificate it uses for control gRPC.
-//
-// Build it once per process: it owns the connection pool, so a transport per
-// request would mean a fresh TLS handshake per request.
-//
-// Returns a nil RoundTripper when the control-plane material is unset, matching
-// runnerControlTLS. LoadAPI requires all three files, so that only happens in
-// tests, which then fall back to the default transport. The return type is the
-// interface rather than *http.Transport so that nil case stays a nil interface,
-// which is what ReverseProxy checks before substituting its default.
-func newRunnerTransport(cfg *config.APIConfig) (http.RoundTripper, error) {
-	if cfg.RunnerControlGRPCClientCAFile == "" {
-		return nil, nil
-	}
-	// Deliberately no ServerName: one transport serves every runner, and with
-	// ServerName empty net/http verifies each runner against the host in its own
-	// advertised base URL (docs/security-model.md, "API to runner").
-	tlsConf, err := grpctls.NewClientTLSConfig(
-		cfg.RunnerControlGRPCClientCAFile,
-		cfg.RunnerControlGRPCClientCertFile,
-		cfg.RunnerControlGRPCClientKeyFile,
-		"",
-	)
-	if err != nil {
-		return nil, err
-	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	// http.DefaultTransport takes a proxy from the environment.
-	tr.Proxy = nil
-	tr.TLSClientConfig = tlsConf
-	// A connection silent for runnerPingAfter is pinged and closed when no
-	// answer comes within runnerPingTimeout.
-	const (
-		runnerPingAfter   = 15 * time.Second
-		runnerPingTimeout = 30 * time.Second
-	)
-	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: runnerPingAfter, PingTimeout: runnerPingTimeout}
-	return tr, nil
-}
-
 // proxyRoute says how sandboxProxyHandler treats a route. The zero value fits
 // most routes.
 type proxyRoute struct {
@@ -101,7 +55,7 @@ type proxyRoute struct {
 }
 
 // sandboxProxyHandler proxies sandbox routes to the sandbox's runner.
-func sandboxProxyHandler(s generalSandboxStore, reg registry.RunnerRegistry, cfg *config.APIConfig, transport http.RoundTripper, activity *ActivityRecorder, mrec *metrics.APIRecorder) func(proxyRoute) http.HandlerFunc {
+func sandboxProxyHandler(s generalSandboxStore, reg registry.RunnerRegistry, control SandboxControl, cfg *config.APIConfig, transport http.RoundTripper, activity *ActivityRecorder, mrec *metrics.APIRecorder) func(proxyRoute) http.HandlerFunc {
 	return func(route proxyRoute) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			id := r.PathValue("id")
@@ -130,19 +84,16 @@ func sandboxProxyHandler(s generalSandboxStore, reg registry.RunnerRegistry, cfg
 			fields := obs.FieldsFrom(r.Context())
 			fields.Add("sandbox_id", id, "runner_id", rec.RunnerID)
 
-			// Before the routing checks: the delete goes over control gRPC, not
-			// the runner's HTTP base. Status first: the registry read is a query
-			// on Postgres.
 			if !route.neverWakes && rec.Status == "stopped" && runnerCordoned(reg, rec.RunnerID) {
-				deleteStoppedOnCordonedRunner(w, r, s, reg, cfg, mrec, id)
+				deleteStoppedOnCordonedRunner(w, r, s, reg, control, cfg, mrec, id)
 				return
 			}
 
-			u, ok := runnerTarget(w, rec, cfg.LocalRunner)
+			u, ok := runnerTarget(w, rec)
 			if !ok {
 				return
 			}
-			proxy := newRunnerReverseProxy(u, cfg.RunnerAPIKey, transport, runnerResponseHook(s, activity, rec, fields))
+			proxy := newRunnerReverseProxy(u, transport, runnerResponseHook(s, activity, rec, fields))
 			if route.limitBody {
 				r.Body = http.MaxBytesReader(w, r.Body, cfg.MaxFileBytes)
 			}
@@ -153,26 +104,15 @@ func sandboxProxyHandler(s generalSandboxStore, reg registry.RunnerRegistry, cfg
 
 // runnerTarget returns the base URL of rec's runner. When there is none to
 // proxy to, it answers 502 and returns false.
-//
-// A local runner is in the process of the API and has no TLS: its requests
-// leave no socket, so its base URL is http.
-func runnerTarget(w http.ResponseWriter, rec *store.SandboxRecord, localRunner bool) (*url.URL, bool) {
+func runnerTarget(w http.ResponseWriter, rec *store.SandboxRecord) (*url.URL, bool) {
 	if rec.RunnerHTTPBase == "" {
 		writeError(w, http.StatusBadGateway, "sandbox has no runner routing information")
 		return nil, false
 	}
 
-	// Re-check the scheme even though registration rejects non-https: this
-	// record may predate that rule, and proxying to an http base would send
-	// the runner API key in the clear, because Transport.TLSClientConfig
-	// applies only to https URLs.
 	u, err := url.Parse(strings.TrimRight(rec.RunnerHTTPBase, "/"))
-	wantScheme := "https"
-	if localRunner {
-		wantScheme = "http"
-	}
-	if err != nil || !strings.EqualFold(u.Scheme, wantScheme) {
-		writeError(w, http.StatusBadGateway, "sandbox runner is not reachable over https")
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "sandbox has no runner routing information")
 		return nil, false
 	}
 	return u, true
@@ -343,26 +283,14 @@ func isPastIdleDeleteWindow(rec *store.SandboxRecord, cfg *config.APIConfig, now
 	return window > 0 && now > rec.LastActiveAt+idleSeconds(window)+idleSeconds(activityLag(cfg))
 }
 
-func runnerControlTLS(cfg *config.APIConfig) *runnerctl.TLS {
-	if cfg.RunnerControlGRPCClientCAFile == "" {
-		return nil
-	}
-	return &runnerctl.TLS{
-		CAFile:     cfg.RunnerControlGRPCClientCAFile,
-		CertFile:   cfg.RunnerControlGRPCClientCertFile,
-		KeyFile:    cfg.RunnerControlGRPCClientKeyFile,
-		ServerName: cfg.RunnerControlGRPCClientServerName,
-	}
-}
-
-// runnerCreateBudget is the deadline for the runner create RPC, used instead of
-// the client's request context: a client disconnect must not cancel the RPC,
-// because the runner would finish the create anyway and the resulting sandbox,
+// runnerCreateBudget is the deadline for the runner create, used instead of
+// the client's request context: a client disconnect must not cancel the
+// create, because the runner would finish it anyway and the resulting sandbox,
 // with no store row, would hold a slot that quota and the idle sweeper cannot
-// see. The runtime's own create budget plus a margin for the round trip.
+// see. The runtime's own create budget plus a margin.
 const runnerCreateBudget = runnerruntime.CreateBudget + time.Minute
 
-func handleCreateSandbox(s generalSandboxStore, tenants tenantGetter, reg registry.RunnerRegistry, cfg *config.APIConfig, rec *metrics.APIRecorder, quota *tenantQuota) http.HandlerFunc {
+func handleCreateSandbox(s generalSandboxStore, tenants tenantGetter, reg registry.RunnerRegistry, control SandboxControl, cfg *config.APIConfig, rec *metrics.APIRecorder, quota *tenantQuota) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		success := false
 		defer func() { rec.ObserveSandboxOp(metrics.OpCreate, success) }()
@@ -430,7 +358,7 @@ func handleCreateSandbox(s generalSandboxStore, tenants tenantGetter, reg regist
 					success = writeExistingSandbox(w, existing, egress, req.Egress != nil)
 					return
 				}
-				if !deleteSandboxRecord(w, r, s, cfg, existing) {
+				if !deleteSandboxRecord(w, r, s, control, existing) {
 					return
 				}
 			}
@@ -464,16 +392,9 @@ func handleCreateSandbox(s generalSandboxStore, tenants tenantGetter, reg regist
 		// runner rollback; a saved one right after the save, below.
 		defer releaseQuota(false)
 
-		requested := runnerruntime.CreateOptions{Egress: egress}
-		createOptionsJSON, err := json.Marshal(requested)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-
 		obs.FieldsFrom(r.Context()).Add("sandbox_id", sandboxID)
 		now := time.Now().Unix()
-		placed, err := placeSandbox(r, reg, cfg, rec, sandboxID, string(createOptionsJSON),
+		run, err := placeSandbox(r, reg, control, rec, sandboxID, &runnerruntime.CreateOptions{Egress: egress},
 			"tenant_id", tenantID, "ephemeral", req.Ephemeral, "egress", egress)
 		if errors.Is(err, registry.ErrNoRunners) || errors.Is(err, errRunnersAtCapacity) {
 			writeNoCapacity(w, err)
@@ -483,14 +404,11 @@ func handleCreateSandbox(s generalSandboxStore, tenants tenantGetter, reg regist
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		run, gresp := placed.run, placed.resp
-		controlAddr := run.ControlGRPCAddr
-		tlsCfg := runnerControlTLS(cfg)
 		// Undoes the runner create when the sandbox cannot be tracked as asked.
 		// Fresh deadline: the create may have used up most of its own.
 		rollbackRunnerCreate := func() {
 			deleteCtx, cancelDelete := context.WithTimeout(context.WithoutCancel(r.Context()), runnerCreateBudget)
-			delErr := runnerctl.DeleteSandbox(deleteCtx, controlAddr, cfg.RunnerAPIKey, tlsCfg, sandboxID)
+			delErr := control.DeleteSandbox(deleteCtx, sandboxID)
 			cancelDelete()
 			if delErr != nil {
 				slog.ErrorContext(
@@ -498,43 +416,20 @@ func handleCreateSandbox(s generalSandboxStore, tenants tenantGetter, reg regist
 					"create sandbox failed: compensating runner delete, sandbox is untracked",
 					"sandbox_id", sandboxID,
 					"runner_id", run.ID,
-					"runner_control_grpc_addr", controlAddr,
 					"error", delErr,
 				)
 			}
 		}
-
-		// The runner echoes the options it applied; a runner from before egress
-		// modes echoes nothing and applied the defaults. Anything but what was
-		// asked for would leave the record saying one thing and the network
-		// another, so the sandbox is removed rather than tracked.
-		applied, err := runnerruntime.ParseCreateOptions(gresp.GetAppliedCreateOptionsJson())
-		if err != nil || applied.Egress != requested.Egress {
-			rollbackRunnerCreate()
-			slog.ErrorContext(
-				r.Context(),
-				"create sandbox failed: runner did not apply the requested egress",
-				"sandbox_id", sandboxID,
-				"runner_id", run.ID,
-				"requested_egress", egress,
-				"applied_create_options_json", gresp.GetAppliedCreateOptionsJson(),
-				"error", err,
-			)
-			writeError(w, http.StatusBadGateway, "runner did not apply the requested egress")
-			return
-		}
-		containerIP := gresp.GetContainerIp()
 
 		record := &store.SandboxRecord{
 			ID:                    sandboxID,
 			Status:                "running",
 			CreatedAt:             now,
 			LastActiveAt:          now,
-			ContainerIP:           containerIP,
 			DaemonPort:            8081,
 			RunnerID:              run.ID,
 			RunnerHTTPBase:        strings.TrimRight(run.HTTPBaseURL, "/"),
-			RunnerControlGRPCAddr: controlAddr,
+			RunnerControlGRPCAddr: run.ControlGRPCAddr,
 			TenantID:              tenantID,
 			Ephemeral:             req.Ephemeral,
 			Egress:                string(egress),
@@ -571,7 +466,6 @@ func handleCreateSandbox(s generalSandboxStore, tenants tenantGetter, reg regist
 				"create sandbox failed: store record",
 				"sandbox_id", sandboxID,
 				"runner_id", run.ID,
-				"container_ip", containerIP,
 				"error", err,
 			)
 			if errors.Is(err, store.ErrTenantNotFound) {
@@ -587,7 +481,6 @@ func handleCreateSandbox(s generalSandboxStore, tenants tenantGetter, reg regist
 			"create sandbox succeeded",
 			"sandbox_id", sandboxID,
 			"runner_id", run.ID,
-			"container_ip", containerIP,
 		)
 
 		writeJSON(w, http.StatusCreated, sandboxResponse(record))
@@ -610,8 +503,8 @@ func writeExistingSandbox(w http.ResponseWriter, existing *store.SandboxRecord, 
 	return true
 }
 
-func deleteSandboxRecord(w http.ResponseWriter, r *http.Request, s generalSandboxStore, cfg *config.APIConfig, rec *store.SandboxRecord) bool {
-	if err := runnerctl.DeleteSandbox(r.Context(), rec.RunnerControlGRPCAddr, cfg.RunnerAPIKey, runnerControlTLS(cfg), rec.ID); err != nil {
+func deleteSandboxRecord(w http.ResponseWriter, r *http.Request, s generalSandboxStore, control SandboxControl, rec *store.SandboxRecord) bool {
+	if err := control.DeleteSandbox(r.Context(), rec.ID); err != nil {
 		writeError(w, http.StatusBadGateway, "failed to delete container: "+err.Error())
 		return false
 	}
@@ -622,7 +515,7 @@ func deleteSandboxRecord(w http.ResponseWriter, r *http.Request, s generalSandbo
 	return true
 }
 
-func handleDeleteSandbox(s generalSandboxStore, cfg *config.APIConfig, mrec *metrics.APIRecorder) http.HandlerFunc {
+func handleDeleteSandbox(s generalSandboxStore, control SandboxControl, mrec *metrics.APIRecorder) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		success := false
 		defer func() { mrec.ObserveSandboxOp(metrics.OpDelete, success) }()
@@ -652,7 +545,7 @@ func handleDeleteSandbox(s generalSandboxStore, cfg *config.APIConfig, mrec *met
 			return
 		}
 
-		if !deleteSandboxRecord(w, r, s, cfg, rec) {
+		if !deleteSandboxRecord(w, r, s, control, rec) {
 			return
 		}
 
@@ -673,10 +566,10 @@ func isValidUUID(id string) bool {
 
 // errRunnerRedirect marks a 3xx from the runner, which the proxy refuses: no
 // runner route redirects, and relaying one would send a client, and the API key
-// it holds, wherever a compromised runner points.
+// it holds, wherever the response points.
 var errRunnerRedirect = errors.New("runner returned a redirect")
 
-func newRunnerReverseProxy(runnerURL *url.URL, runnerAPIKey string, transport http.RoundTripper, onResponse func(*http.Response)) *httputil.ReverseProxy {
+func newRunnerReverseProxy(runnerURL *url.URL, transport http.RoundTripper, onResponse func(*http.Response)) *httputil.ReverseProxy {
 	target := *runnerURL
 	return &httputil.ReverseProxy{
 		Transport: transport,
@@ -685,11 +578,8 @@ func newRunnerReverseProxy(runnerURL *url.URL, runnerAPIKey string, transport ht
 			pr.Out.URL.Path = pr.In.URL.Path
 			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 			pr.Out.Host = target.Host
-			if runnerAPIKey != "" {
-				pr.Out.Header.Set("X-Api-Key", runnerAPIKey)
-			} else {
-				pr.Out.Header.Del("X-Api-Key")
-			}
+			// The runner needs no key, and the key of the client stays here.
+			pr.Out.Header.Del("X-Api-Key")
 			// Forward the trace context we established, never the caller's raw
 			// header, which LoggingMiddleware has already validated or replaced.
 			if tp := obs.Traceparent(pr.In.Context()); tp != "" {
@@ -699,11 +589,6 @@ func newRunnerReverseProxy(runnerURL *url.URL, runnerAPIKey string, transport ht
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			// Before the redirect check: a refused redirect still came from a
-			// runner that authenticated with this certificate.
-			if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
-				grpctls.NotePeer(resp.TLS.PeerCertificates[0])
-			}
 			// Before onResponse, so a redirect never counts as sandbox activity.
 			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 				loc := resp.Header.Get("Location")
@@ -805,7 +690,7 @@ func runnerCordoned(reg registry.RunnerRegistry, runnerID string) bool {
 // sandbox no longer stopped on a cordoned runner gets a 503, and its retry is
 // proxied as usual. A delete that the runner fails keeps the row and answers
 // 503 too, so the retry tries again.
-func deleteStoppedOnCordonedRunner(writer http.ResponseWriter, req *http.Request, s generalSandboxStore, reg registry.RunnerRegistry, cfg *config.APIConfig, mrec *metrics.APIRecorder, id string) {
+func deleteStoppedOnCordonedRunner(writer http.ResponseWriter, req *http.Request, s generalSandboxStore, reg registry.RunnerRegistry, control SandboxControl, cfg *config.APIConfig, mrec *metrics.APIRecorder, id string) {
 	unlock, err := s.LockSandbox(req.Context(), id)
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, err.Error())
@@ -840,11 +725,11 @@ func deleteStoppedOnCordonedRunner(writer http.ResponseWriter, req *http.Request
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), budget)
 	defer cancel()
 	reason := "cordoned_runner"
-	err = runnerctl.DeleteSandbox(ctx, resolveControlAddr(rec, reg), cfg.RunnerAPIKey, runnerControlTLS(cfg), id)
+	err = control.DeleteSandbox(ctx, id)
 	// The runner enforces the deadline too, so its DeadlineExceeded can arrive
 	// before ctx's own timer fires.
-	timedOut := ctx.Err() != nil || status.Code(err) == codes.DeadlineExceeded
-	if runnerUnreachable(&runnerCallError{err: err}) || (silent && err != nil && timedOut) {
+	timedOut := ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded)
+	if silent && err != nil && timedOut {
 		slog.WarnContext(req.Context(), "cordoned runner unreachable, deleting the sandbox row only", "sandbox_id", id, "runner_id", rec.RunnerID, "silent", silent, "err", err)
 		reason, err = "cordoned_runner_unreachable", nil
 	}

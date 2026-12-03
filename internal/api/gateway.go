@@ -30,11 +30,11 @@ func WithRunnerTransport(transport http.RoundTripper) RouterOption {
 }
 
 // NewGatewayRouter creates the public API gateway that manages state and
-// coordinates with registered runner services. If rec is enabled, HTTPMiddleware
+// makes the lifecycle calls on the runner through control. If rec is enabled, HTTPMiddleware
 // wraps the request chain, and its /metrics handler is mounted here unless
 // cfg gives metrics a listener of their own. Proxied requests report sandbox
 // activity to activity, which the caller runs.
-func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.RunnerRegistry, rec *metrics.APIRecorder, activity *ActivityRecorder, opts ...RouterOption) (http.Handler, error) {
+func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.RunnerRegistry, control SandboxControl, rec *metrics.APIRecorder, activity *ActivityRecorder, opts ...RouterOption) (http.Handler, error) {
 	if activity == nil {
 		return nil, errors.New("api: an activity recorder is required")
 	}
@@ -42,15 +42,12 @@ func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.
 	for _, opt := range opts {
 		opt(&options)
 	}
-	runnerTransport := options.runnerTransport
-	if runnerTransport == nil {
-		var err error
-		if runnerTransport, err = newRunnerTransport(cfg); err != nil {
-			return nil, err
-		}
+	if control == nil {
+		return nil, errors.New("api: a sandbox control is required")
 	}
+	runnerTransport := options.runnerTransport
 	quota := newTenantQuota(countTenantSandboxes(s))
-	sandboxProxy := sandboxProxyHandler(s, reg, cfg, runnerTransport, activity, rec)
+	sandboxProxy := sandboxProxyHandler(s, reg, control, cfg, runnerTransport, activity, rec)
 	keyCache := newAPIKeyCache(cfg.APIKeyCacheTTL)
 
 	mux := http.NewServeMux()
@@ -77,14 +74,14 @@ func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.
 	mux.HandleFunc("GET /sandboxes", handleListSandboxes(s))
 	// A create holds its slot until the runner is done, even after the client
 	// has gone, so a burst of creates is bounded like any other request.
-	mux.HandleFunc("POST /sandboxes", limitTenant(handleCreateSandbox(s, s, reg, cfg, rec, quota)))
+	mux.HandleFunc("POST /sandboxes", limitTenant(handleCreateSandbox(s, s, reg, control, cfg, rec, quota)))
 	if cfg.CodeSandboxesEnabled {
-		mux.HandleFunc("POST /code/sandboxes", limitTenant(handleCreateCodeSandbox(s, s, reg, cfg, rec, quota, &singleflight.Group{})))
-		mux.HandleFunc("DELETE /code/sandboxes/{id}", handleDeleteCodeSandbox(s, reg, cfg, rec))
-		mux.HandleFunc("DELETE /code/sandboxes/names/{name}", handleDeleteCodeSandboxByName(s, reg, cfg, rec))
+		mux.HandleFunc("POST /code/sandboxes", limitTenant(handleCreateCodeSandbox(s, s, reg, control, cfg, rec, quota, &singleflight.Group{})))
+		mux.HandleFunc("DELETE /code/sandboxes/{id}", handleDeleteCodeSandbox(s, control, rec))
+		mux.HandleFunc("DELETE /code/sandboxes/names/{name}", handleDeleteCodeSandboxByName(s, control, rec))
 	}
 	mux.HandleFunc("GET /sandboxes/{id}", handleGetSandbox(s, cfg))
-	mux.HandleFunc("DELETE /sandboxes/{id}", handleDeleteSandbox(s, cfg, rec))
+	mux.HandleFunc("DELETE /sandboxes/{id}", handleDeleteSandbox(s, control, rec))
 
 	mux.HandleFunc("GET /admin/tenants", handleListTenants(s))
 	mux.HandleFunc("POST /admin/tenants", handleCreateTenant(s, cfg))
@@ -96,8 +93,8 @@ func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.
 	mux.HandleFunc("DELETE /admin/tenants/{id}/keys/{keyId}", handleRevokeTenantKey(s, keyCache))
 	mux.HandleFunc("GET /admin/scaler", handleGetScaler(cfg))
 	mux.HandleFunc("GET /admin/runners", handleListRunners(reg))
-	mux.HandleFunc("PUT /admin/runners/{id}/cordon", handleSetRunnerCordon(reg, cfg, true))
-	mux.HandleFunc("DELETE /admin/runners/{id}/cordon", handleSetRunnerCordon(reg, cfg, false))
+	mux.HandleFunc("PUT /admin/runners/{id}/cordon", handleSetRunnerCordon(reg, control, cfg, true))
+	mux.HandleFunc("DELETE /admin/runners/{id}/cordon", handleSetRunnerCordon(reg, control, cfg, false))
 
 	proxy := limitTenant(sandboxProxy(proxyRoute{}))
 	uploadProxy := limitTenant(sandboxProxy(proxyRoute{limitBody: true}))

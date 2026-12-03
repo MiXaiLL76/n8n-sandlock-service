@@ -286,7 +286,7 @@ func TestDeleteTaskIsProxiedToTheDaemon(t *testing.T) {
 	}))
 	defer daemon.Close()
 
-	cfg := &config.Config{APIKeys: map[string]struct{}{"k": {}}}
+	cfg := &config.Config{}
 	router := NewRouter(&fakeRuntime{daemonURL: daemon.URL}, cfg, metrics.NewRunnerRecorder(false))
 	req := authedRequest(t.Context(), http.MethodDelete, "/sandboxes/"+proxyTestSandboxID+"/tasks/t_1", "")
 	rr := httptest.NewRecorder()
@@ -303,7 +303,7 @@ func TestDeleteTaskIsProxiedToTheDaemon(t *testing.T) {
 // A stopped sandbox has no running task, so the delete does not wake it.
 func TestDeleteTaskDoesNotWakeTheSandbox(t *testing.T) {
 	rt := &fakeRuntime{daemonErr: runnerruntime.ErrSandboxNotRunning}
-	cfg := &config.Config{APIKeys: map[string]struct{}{"k": {}}}
+	cfg := &config.Config{}
 	router := NewRouter(rt, cfg, metrics.NewRunnerRecorder(false))
 	req := authedRequest(t.Context(), http.MethodDelete, "/sandboxes/"+proxyTestSandboxID+"/tasks/t_1", "")
 	rr := httptest.NewRecorder()

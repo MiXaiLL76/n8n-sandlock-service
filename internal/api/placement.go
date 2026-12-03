@@ -8,12 +8,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/grpc/pb"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/runnerctl"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
 // Bounds on placing one create: how many runners it may try, and how long after
@@ -41,14 +39,8 @@ func writeNoCapacity(w http.ResponseWriter, err error) {
 	writeErrorReason(w, http.StatusServiceUnavailable, err.Error(), reasonNoCapacity)
 }
 
-// placement is a runner that took a create.
-type placement struct {
-	run  *registry.Runner
-	resp *pb.CreateSandboxResponse
-}
-
 // placeSandbox creates the sandbox on the eligible runner with the lowest
-// capacity_used. A runner that answers with runnerctl.CapacityRefusal has
+// capacity_used. A runner that answers with ErrCapacityExhausted has
 // created nothing, so the create moves on to the next runner, up to
 // createPlacementAttempts runners and no later than createPlacementBudget after
 // the first attempt. Any other runner error ends the placement, because that
@@ -57,9 +49,8 @@ type placement struct {
 // Returns registry.ErrNoRunners when no runner was eligible and
 // errRunnersAtCapacity when every runner tried refused; in both cases nothing
 // was created. logAttrs are added to each runner-selected event.
-func placeSandbox(r *http.Request, reg registry.RunnerRegistry, cfg *config.APIConfig, rec *metrics.APIRecorder, sandboxID, createOptionsJSON string, logAttrs ...any) (*placement, error) {
+func placeSandbox(r *http.Request, reg registry.RunnerRegistry, control SandboxControl, rec *metrics.APIRecorder, sandboxID string, options *runnerruntime.CreateOptions, logAttrs ...any) (*registry.Runner, error) {
 	ctx := r.Context()
-	tlsCfg := runnerControlTLS(cfg)
 	start := time.Now()
 	var refusedBy []string
 	attempts := 0
@@ -95,11 +86,11 @@ func placeSandbox(r *http.Request, reg registry.RunnerRegistry, cfg *config.APIC
 		// finishes anyway (see runnerCreateBudget). Fresh for every attempt, so a
 		// refusal never shortens the next runner's deadline.
 		createCtx, cancelCreate := context.WithTimeout(context.WithoutCancel(ctx), runnerCreateBudget)
-		resp, err := runnerctl.CreateSandbox(createCtx, run.ControlGRPCAddr, cfg.RunnerAPIKey, tlsCfg, sandboxID, createOptionsJSON)
+		err = control.CreateSandbox(createCtx, sandboxID, options)
 		cancelCreate()
 		attempts++
 
-		if !runnerctl.IsCapacityRefusal(err) {
+		if !errors.Is(err, runnerruntime.ErrCapacityExhausted) {
 			if len(refusedBy) == 0 {
 				rec.ObservePlacement(metrics.PlacementFirstChoice)
 			} else {
@@ -117,7 +108,7 @@ func placeSandbox(r *http.Request, reg registry.RunnerRegistry, cfg *config.APIC
 				)
 				return nil, fmt.Errorf("failed to create container: %w", err)
 			}
-			return &placement{run: run, resp: resp}, nil
+			return run, nil
 		}
 
 		refusedBy = append(refusedBy, run.ID)

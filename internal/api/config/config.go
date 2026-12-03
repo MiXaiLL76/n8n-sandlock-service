@@ -18,7 +18,6 @@ import (
 
 const (
 	defaultListenAddr       = ":8080"
-	defaultGRPCListenAddr   = ":9090"
 	defaultMaxFileBytes     = 10 * 1024 * 1024 // 10 MB
 	defaultHeartbeatGrace   = 45 * time.Second
 	defaultOrphanReapBuffer = 5 * time.Minute
@@ -58,16 +57,6 @@ type APIConfig struct {
 	// ListenAddr is the TCP address the API gateway listens on.
 	ListenAddr string
 
-	// GRPCListenAddr is the TCP address for the private runner registration gRPC server.
-	GRPCListenAddr string
-
-	// RegistrationToken is the shared secret runners present as Bearer token on the gRPC stream.
-	RegistrationToken string
-
-	// LocalRunner is set when the runner is in the process of the API. No
-	// runner registers over the network then.
-	LocalRunner bool
-
 	// MaxFileBytes is the maximum size of file upload requests accepted by API.
 	MaxFileBytes int64
 
@@ -83,9 +72,6 @@ type APIConfig struct {
 	// MaxInflightPerTenant caps a tenant's sandbox requests in progress on this
 	// replica (0 = no cap). Parsed from SANDBOX_API_MAX_INFLIGHT_PER_TENANT.
 	MaxInflightPerTenant int
-
-	// RunnerAPIKey is the optional API key sent to runner via X-Api-Key.
-	RunnerAPIKey string
 
 	// DataDir is the directory of the SQLite file.
 	DataDir string
@@ -115,11 +101,6 @@ type APIConfig struct {
 	// same port as ListenAddr, keeps /metrics on the public API listener.
 	// Ignored when MetricsEnabled is false.
 	MetricsListenAddr string
-
-	// Runner registration gRPC mTLS (required). All three must be set.
-	GRPCServerCertFile string
-	GRPCServerKeyFile  string
-	GRPCClientCAFile   string
 
 	// IdleStopAfter is how long after last activity the API asks the runner to stop
 	// the sandbox (0 = disabled).
@@ -162,12 +143,6 @@ type APIConfig struct {
 	// Parsed from SANDBOX_API_LOG_LEVEL (default info).
 	LogLevel slog.Level
 
-	// API as mTLS client dialing runner SandboxControl (required). All three must be set.
-	RunnerControlGRPCClientCAFile     string
-	RunnerControlGRPCClientCertFile   string
-	RunnerControlGRPCClientKeyFile    string
-	RunnerControlGRPCClientServerName string // optional; defaults to runner dial host
-
 	// ScalerURL is the base URL of the externally-operated Runner Scaler.
 	// Empty disables GET /admin/scaler (it returns 503).
 	ScalerURL string
@@ -175,20 +150,8 @@ type APIConfig struct {
 
 // LoadAPI reads API gateway configuration from environment variables.
 func LoadAPI() (*APIConfig, error) {
-	return loadAPI(false)
-}
-
-// LoadLocalAPI is LoadAPI for an API whose runner is in the same process. It
-// needs no registration token and no TLS material.
-func LoadLocalAPI() (*APIConfig, error) {
-	return loadAPI(true)
-}
-
-func loadAPI(localRunner bool) (*APIConfig, error) {
 	cfg := &APIConfig{
-		LocalRunner:           localRunner,
 		ListenAddr:            defaultListenAddr,
-		GRPCListenAddr:        defaultGRPCListenAddr,
 		MaxFileBytes:          defaultMaxFileBytes,
 		MaxTaskInputBytes:     codetask.DefaultMaxInputBytes,
 		DefaultMaxSandboxes:   defaultMaxSandboxes,
@@ -241,7 +204,6 @@ func loadAPI(localRunner bool) (*APIConfig, error) {
 		}
 	}
 	envvar.String("SANDBOX_API_LISTEN_ADDR", &cfg.ListenAddr)
-	envvar.String("SANDBOX_API_GRPC_LISTEN_ADDR", &cfg.GRPCListenAddr)
 
 	if v := envvar.Get("SANDBOX_API_METRICS_LISTEN_ADDR"); v != "" {
 		if err := validateListenAddr(v); err != nil {
@@ -250,20 +212,11 @@ func loadAPI(localRunner bool) (*APIConfig, error) {
 		cfg.MetricsListenAddr = v
 	}
 	if cfg.MetricsListenAddr != "" {
-		// Caught here rather than as an EADDRINUSE crash loop that names neither var.
-		if listenPort(cfg.MetricsListenAddr) == listenPort(cfg.GRPCListenAddr) {
-			return nil, fmt.Errorf("SANDBOX_API_METRICS_LISTEN_ADDR (%q) must not use the same port as SANDBOX_API_GRPC_LISTEN_ADDR (%q)", cfg.MetricsListenAddr, cfg.GRPCListenAddr)
-		}
 		// The API listener wins the shared port, so accepting a different host
 		// here would quietly bind metrics somewhere the operator did not ask for.
 		if cfg.MetricsOnMainListener() && !sameListenHost(cfg.MetricsListenAddr, cfg.ListenAddr) {
 			return nil, fmt.Errorf("SANDBOX_API_METRICS_LISTEN_ADDR (%q) uses the port of SANDBOX_API_LISTEN_ADDR (%q) but a different host; leave it unset to serve /metrics on the API listener", cfg.MetricsListenAddr, cfg.ListenAddr)
 		}
-	}
-
-	cfg.RegistrationToken = envvar.Get("SANDBOX_API_RUNNER_REGISTRATION_TOKEN")
-	if cfg.RegistrationToken == "" && !localRunner {
-		return nil, fmt.Errorf("SANDBOX_API_RUNNER_REGISTRATION_TOKEN must be set")
 	}
 
 	if err := envvar.PositiveInt("SANDBOX_API_MAX_FILE_BYTES", &cfg.MaxFileBytes); err != nil {
@@ -288,7 +241,6 @@ func loadAPI(localRunner bool) (*APIConfig, error) {
 		return nil, err
 	}
 
-	cfg.RunnerAPIKey = envvar.Get("SANDBOX_API_RUNNER_API_KEY")
 	envvar.String("SANDBOX_API_DATA_DIR", &cfg.DataDir)
 
 	if err := envvar.Bool("SANDBOX_API_SQLITE_WAL", &cfg.SQLiteWAL); err != nil {
@@ -306,43 +258,6 @@ func loadAPI(localRunner bool) (*APIConfig, error) {
 
 	if err := envvar.PositiveDuration("SANDBOX_API_RUNNER_HEARTBEAT_GRACE", &cfg.HeartbeatGrace); err != nil {
 		return nil, err
-	}
-
-	cfg.GRPCServerCertFile = envvar.Get("SANDBOX_API_GRPC_TLS_CERT_FILE")
-	cfg.GRPCServerKeyFile = envvar.Get("SANDBOX_API_GRPC_TLS_KEY_FILE")
-	cfg.GRPCClientCAFile = envvar.Get("SANDBOX_API_GRPC_TLS_CLIENT_CA_FILE")
-
-	tlsN := 0
-	if cfg.GRPCServerCertFile != "" {
-		tlsN++
-	}
-	if cfg.GRPCServerKeyFile != "" {
-		tlsN++
-	}
-	if cfg.GRPCClientCAFile != "" {
-		tlsN++
-	}
-	if tlsN != 3 && !localRunner {
-		return nil, fmt.Errorf("SANDBOX_API_GRPC_TLS_CERT_FILE, SANDBOX_API_GRPC_TLS_KEY_FILE, and SANDBOX_API_GRPC_TLS_CLIENT_CA_FILE are required for runner-registry mTLS")
-	}
-
-	cfg.RunnerControlGRPCClientCAFile = envvar.Get("SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_CA_FILE")
-	cfg.RunnerControlGRPCClientCertFile = envvar.Get("SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_CERT_FILE")
-	cfg.RunnerControlGRPCClientKeyFile = envvar.Get("SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_KEY_FILE")
-	cfg.RunnerControlGRPCClientServerName = envvar.Get("SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_SERVER_NAME")
-
-	ctlN := 0
-	if cfg.RunnerControlGRPCClientCAFile != "" {
-		ctlN++
-	}
-	if cfg.RunnerControlGRPCClientCertFile != "" {
-		ctlN++
-	}
-	if cfg.RunnerControlGRPCClientKeyFile != "" {
-		ctlN++
-	}
-	if ctlN != 3 && !localRunner {
-		return nil, fmt.Errorf("SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_CA_FILE, SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_CERT_FILE, and SANDBOX_API_RUNNER_CONTROL_GRPC_TLS_KEY_FILE are required for control-plane mTLS")
 	}
 
 	if err := envvar.NonNegativeDuration("SANDBOX_API_IDLE_STOP_AFTER", &cfg.IdleStopAfter); err != nil {
@@ -429,7 +344,7 @@ func validateListenAddr(v string) error {
 // one socket compare equal. That covers a padded number (":08080") and a
 // service name (":http"), either of which would otherwise look like a port of
 // its own and start a second server that cannot bind. The metrics address is
-// numeric by validateListenAddr, but ListenAddr and GRPCListenAddr are not.
+// numeric by validateListenAddr, but ListenAddr is not.
 func listenPort(addr string) string {
 	_, port, err := net.SplitHostPort(strings.TrimSpace(addr))
 	if err != nil {
