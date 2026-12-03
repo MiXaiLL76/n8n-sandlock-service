@@ -18,7 +18,7 @@ ARG SANDLOCK_URL=https://github.com/multikernel/sandlock/releases/download/${SAN
 # usr/local. sandlock.pc names that prefix, so it is unpacked at /.
 RUN apt-get update && apt-get install -y --no-install-recommends pkg-config \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSL -o /tmp/sandlock.tar.gz "${SANDLOCK_URL}" \
+    && curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o /tmp/sandlock.tar.gz "${SANDLOCK_URL}" \
     && echo "${SANDLOCK_SHA256}  /tmp/sandlock.tar.gz" | sha256sum -c - \
     && tar -C / -xzf /tmp/sandlock.tar.gz \
     && rm /tmp/sandlock.tar.gz
@@ -63,7 +63,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tini \
     wget \
     xz-utils \
-    && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+    && curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
          -o /tmp/node.tar.xz \
     && echo "${NODE_X64_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \
     && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner \

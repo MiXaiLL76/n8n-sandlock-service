@@ -41,7 +41,8 @@ func TestDetectResourcesCgroupV2(t *testing.T) {
 	if r.MemoryBytes != 12<<30 || r.MemorySource != "cgroup" {
 		t.Errorf("memory = %d (%s)", r.MemoryBytes, r.MemorySource)
 	}
-	if len(r.AllowedCPUs) >= 8 && (r.CPUs != 8 || r.CPUSource != "cgroup") {
+	// The quota of 8 CPUs counts only on a machine with more than 8.
+	if len(r.AllowedCPUs) > 8 && (r.CPUs != 8 || r.CPUSource != "cgroup") {
 		t.Errorf("cpus = %v (%s)", r.CPUs, r.CPUSource)
 	}
 	if r.PidsMax != 200 {

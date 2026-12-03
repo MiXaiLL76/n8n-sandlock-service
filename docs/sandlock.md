@@ -28,6 +28,8 @@ Sandlock makes no mount, PID, network or user namespace. Landlock confines the f
 - Linux, x86_64, kernel 6.12 or newer (Landlock ABI 6). ABI 6 scopes signals, which sandboxes need because they all have the same user.
 - The binary built with the `sandlock` tag, and `libsandlock_ffi.so` of the same version as the Go module (see `Dockerfile`).
 
+- In Docker: `seccomp=unconfined` for the container of the service. sandlock cannot start a sandbox under the default seccomp profile of Docker. The container needs no capability and no root; each sandbox gets the seccomp filter of sandlock.
+
 At startup the service starts one probe sandbox. If the probe fails, the service exits. There is no mode without confinement.
 
 ## Lifecycle
@@ -50,6 +52,7 @@ A sandbox can read:
 - `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`;
 - the parts of `/etc` that programs need (certificates, `resolv.conf`, `hosts`, `passwd`, `group`, time zone, linker and Python configuration);
 - `/proc`, filtered by sandlock;
+- `/shared` (`SANDBOX_SANDLOCK_SHARED_DIR`), a directory for files that all sandboxes share. `compose.yaml` mounts the host directory `./shared` there, read-only;
 - the paths in `SANDBOX_SANDLOCK_READABLE_PATHS`.
 
 A sandbox can write:
@@ -102,11 +105,13 @@ The ports of the service itself (`SANDBOX_API_LISTEN_ADDR`, `SANDBOX_API_METRICS
 
 A sandbox cannot listen on a TCP port unless `SANDBOX_SANDLOCK_NET_ALLOW_BIND` allows it.
 
+Behind a proxy on a private address, add the address of the proxy to `SANDBOX_SANDLOCK_NET_DENY_EXEMPT`. A command gets no proxy variables from the service: the client sends them in `env`.
+
 ## Limits
 
 | Limit | Variable | Default | Notes |
 | --- | --- | --- | --- |
-| Memory | `SANDBOX_RUNNER_DEFAULT_MEMORY_MB` | 512 | For the whole sandbox. Counts anonymous memory, not the page cache. |
+| Memory | `SANDBOX_RUNNER_DEFAULT_MEMORY_MB` | 2048 | For the whole sandbox. Counts the anonymous memory that processes reserve, not what they use. Node does not start with 512. |
 | Processes | `SANDBOX_RUNNER_DEFAULT_PIDS_MAX` | 256 | Processes at one time. Threads do not count. |
 | CPU | `SANDBOX_RUNNER_DEFAULT_CPU_PERCENT` | 100 | Up to 100: a throttle, as a percentage of one core. Above 100: the sandbox is pinned to that many cores, which all sandboxes share. |
 | Sandboxes | `SANDBOX_RUNNER_CAPACITY_TOTAL` | 1000 | Running and stopped. |
@@ -125,6 +130,7 @@ The variables of the upstream API (`SANDBOX_API_*`) keep their meaning, except t
 | `SANDBOX_RUNNER_DATA_DIR` | the API data dir | Set it to keep the sandbox directories in another place. |
 | `SANDBOX_SANDLOCK_TEMPLATE_DIR` | `/opt/sandbox/template` | The home template. |
 | `SANDBOX_SANDLOCK_DAEMON_PATH` | `/usr/local/bin/sandbox-daemon` | The daemon binary. Sandboxes must be able to read it. |
+| `SANDBOX_SANDLOCK_SHARED_DIR` | `/shared` | A directory every sandbox can read, at the same path. Empty for none. A directory that does not exist is left out. |
 | `SANDBOX_SANDLOCK_READABLE_PATHS` | empty | More read-only paths for every sandbox, comma-separated. |
 | `SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME` | `true` | Map `/home/user` in command text. |
 | `SANDBOX_SANDLOCK_NET_DENY_PRIVATE` | `true` | Deny the private and special ranges. |

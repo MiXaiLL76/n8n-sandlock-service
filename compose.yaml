@@ -4,21 +4,37 @@ services:
   sandbox-service:
     build:
       context: .
+      # The build downloads sandlock, Node and packages. Behind a proxy it
+      # needs the proxy of the host.
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-${http_proxy:-}}
+        HTTPS_PROXY: ${HTTPS_PROXY:-${https_proxy:-}}
+        NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1}
     image: n8n-sandlock-service:latest
     platform: linux/amd64
     ports:
       - "8080:8080"
+    # More settings of the service (docs/sandlock.md) go into the file .env.
+    env_file:
+      - path: .env
+        required: false
     environment:
       SANDBOX_API_KEYS: ${SANDBOX_API_KEYS:?set SANDBOX_API_KEYS to an API key}
       SANDBOX_API_ENABLE_CORS: ${SANDBOX_API_ENABLE_CORS:-false}
     volumes:
       - sandbox-data:/var/lib/sandbox
+      # Every sandbox can read /shared. Put the files for all sandboxes here.
+      - ${SANDBOX_SHARED_DIR:-./shared}:/shared:ro
     # Sandboxes are confined with Landlock and seccomp, which need no
     # capability.
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+      # sandlock cannot start a sandbox under the default seccomp profile of
+      # Docker. Each sandbox gets the seccomp filter of sandlock instead; the
+      # service has no capability and no root.
+      - seccomp=unconfined
     # sandlock limits each sandbox by itself. These limits cap all sandboxes
     # and the service together.
     mem_limit: ${SANDBOX_MEMORY_LIMIT:-8g}

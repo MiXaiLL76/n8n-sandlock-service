@@ -89,7 +89,10 @@ clean:
 
 ## docker: Build the service image for linux/amd64.
 docker:
-	docker buildx build --platform linux/amd64 -t n8n-sandlock-service:latest --load .
+	docker buildx build --platform linux/amd64 \
+		--build-arg HTTP_PROXY="$${HTTP_PROXY:-$${http_proxy:-}}" \
+		--build-arg HTTPS_PROXY="$${HTTPS_PROXY:-$${https_proxy:-}}" \
+		-t n8n-sandlock-service:latest --load .
 
 ## sdk: Install, build, typecheck, and test the SDK.
 sdk: sdk-install sdk-build sdk-typecheck sdk-test

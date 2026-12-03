@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"errors"
 	"io"
 	"net"
+	"os"
 	"testing"
 	"time"
 )
@@ -52,10 +54,12 @@ func TestTokenListenerDropsOtherConnections(t *testing.T) {
 	for _, preamble := range []string{"wrong!\n", "secret ", "secre", "GET / HTTP/1.1\r\n"} {
 		client := dialWith(t, listener, preamble)
 		_ = client.(*net.TCPConn).CloseWrite()
-		// The listener closes a connection without the token, so the read ends.
+		// The listener closes a connection without the token, so the read
+		// ends, with an end of file or with a reset. A read that waits until
+		// the deadline shows a connection that stays open.
 		_ = client.SetReadDeadline(time.Now().Add(10 * time.Second))
-		if _, err := io.ReadAll(client); err != nil {
-			t.Errorf("preamble %q: the connection was not closed: %v", preamble, err)
+		if _, err := io.ReadAll(client); errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("preamble %q: the connection was not closed", preamble)
 		}
 	}
 	// A good connection still gets through after the bad ones.

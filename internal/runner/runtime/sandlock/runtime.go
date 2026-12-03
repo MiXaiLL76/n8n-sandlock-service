@@ -500,6 +500,19 @@ func (r *Runtime) startDaemon(ctx context.Context, managed *sandbox) error {
 	return nil
 }
 
+// existingPaths returns the paths that exist. A grant on a path that does
+// not exist can make the start of a sandbox fail, and the shared directory
+// is there only when the operator mounts it.
+func existingPaths(paths []string) []string {
+	var existing []string
+	for _, path := range paths {
+		if _, err := os.Stat(path); err == nil {
+			existing = append(existing, path)
+		}
+	}
+	return existing
+}
+
 // newToken returns a random token for one daemon process.
 func newToken() (string, error) {
 	random := make([]byte, 32)
@@ -572,7 +585,7 @@ func (r *Runtime) spec(managed *sandbox) sandlockpolicy.Spec {
 
 	spec := sandlockpolicy.Spec{
 		Name:             sandboxName(managed.id),
-		ReadablePaths:    append(sandlockpolicy.SystemReadablePaths(), r.config.ReadablePaths...),
+		ReadablePaths:    append(sandlockpolicy.SystemReadablePaths(), existingPaths(r.config.readablePaths())...),
 		WritablePaths:    append([]string{home, runPath(managed.directory), tmp}, sandlockpolicy.DeviceNodes()...),
 		WorkingDirectory: home,
 		Environment:      environment,

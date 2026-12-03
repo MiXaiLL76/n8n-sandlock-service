@@ -11,3 +11,5 @@ scripts/smoke-dev-sandbox.env
 scripts/smoke-sandbox.*.env
 !scripts/smoke-sandbox.env.example
 sandlock.zip
+shared/
+.env

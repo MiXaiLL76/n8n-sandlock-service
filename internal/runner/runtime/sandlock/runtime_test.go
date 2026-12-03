@@ -284,6 +284,29 @@ func TestConfigRejectsGrantsThatOpenTheDataDir(t *testing.T) {
 	}
 }
 
+func TestSharedDirectoryIsReadableWhenItExists(t *testing.T) {
+	shared := filepath.Join(t.TempDir(), "shared")
+	missing := filepath.Join(t.TempDir(), "missing")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, func(config *Config) {
+		config.SharedDir = shared
+		config.ReadablePaths = []string{missing}
+	})
+	h.create(t, firstID, nil)
+	spec := h.specs[0]
+	if !slices.Contains(spec.ReadablePaths, shared) {
+		t.Error("the shared directory is not readable")
+	}
+	if slices.Contains(spec.WritablePaths, shared) {
+		t.Error("the shared directory is writable")
+	}
+	if slices.Contains(spec.ReadablePaths, missing) {
+		t.Error("a path that does not exist got a grant")
+	}
+}
+
 func TestCPULimitAboveOneCoreReportsCores(t *testing.T) {
 	h := newHarness(t, func(config *Config) { config.DefaultCPUPercent = 250 })
 	h.create(t, firstID, nil)

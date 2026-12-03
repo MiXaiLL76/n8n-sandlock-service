@@ -13,11 +13,14 @@ import (
 )
 
 const (
-	defaultMemoryMB    = 512
+	// sandlock counts the memory a process reserves, not the memory it uses.
+	// Node reserves much more than it uses and does not start with 512 MB.
+	defaultMemoryMB    = 2048
 	defaultCPUPercent  = 100
 	defaultPidsMax     = 256
 	defaultTemplateDir = "/opt/sandbox/template"
 	defaultDaemonPath  = "/usr/local/bin/sandbox-daemon"
+	defaultSharedDir   = "/shared"
 
 	// maxSocketPathBytes is the longest path a Unix socket address can hold on
 	// Linux, without the terminating zero byte.
@@ -35,7 +38,7 @@ type Config struct {
 	CapacityTotal int32
 
 	// DefaultMemoryMB is the memory limit of a sandbox in megabytes.
-	// Parsed from SANDBOX_RUNNER_DEFAULT_MEMORY_MB (default 512).
+	// Parsed from SANDBOX_RUNNER_DEFAULT_MEMORY_MB (default 2048).
 	DefaultMemoryMB int64
 	// DefaultCPUPercent is the CPU limit of a sandbox as a percentage of one
 	// core. Parsed from SANDBOX_RUNNER_DEFAULT_CPU_PERCENT (default 100).
@@ -53,6 +56,10 @@ type Config struct {
 	// ReadablePaths are more read-only paths every sandbox gets.
 	// Parsed from SANDBOX_SANDLOCK_READABLE_PATHS (comma-separated).
 	ReadablePaths []string
+	// SharedDir is a directory every sandbox can read, for files that all
+	// sandboxes share. It is at the same path in the sandbox. Parsed from
+	// SANDBOX_SANDLOCK_SHARED_DIR (default /shared; empty for none).
+	SharedDir string
 	// RewriteCommandHome maps /home/user in command text to the real home.
 	// Parsed from SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME (default true).
 	RewriteCommandHome bool
@@ -74,6 +81,7 @@ func LoadConfig(dataDir string, capacityTotal int32) (Config, error) {
 		DefaultMemoryMB:    defaultMemoryMB,
 		DefaultCPUPercent:  defaultCPUPercent,
 		DefaultPidsMax:     defaultPidsMax,
+		SharedDir:          defaultSharedDir,
 		TemplateDir:        defaultTemplateDir,
 		DaemonPath:         defaultDaemonPath,
 		RewriteCommandHome: true,
@@ -91,6 +99,7 @@ func LoadConfig(dataDir string, capacityTotal int32) (Config, error) {
 	envvar.String("SANDBOX_SANDLOCK_TEMPLATE_DIR", &cfg.TemplateDir)
 	envvar.String("SANDBOX_SANDLOCK_DAEMON_PATH", &cfg.DaemonPath)
 	cfg.ReadablePaths = splitList(envvar.Get("SANDBOX_SANDLOCK_READABLE_PATHS"))
+	envvar.String("SANDBOX_SANDLOCK_SHARED_DIR", &cfg.SharedDir)
 	if err := envvar.Bool("SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME", &cfg.RewriteCommandHome); err != nil {
 		return Config{}, err
 	}
@@ -128,7 +137,7 @@ func (c Config) validate() error {
 	}
 	// A grant that contains the data dir opens the database and every
 	// sandbox to every sandbox.
-	for _, path := range append(sandlockpolicy.SystemReadablePaths(), c.ReadablePaths...) {
+	for _, path := range append(sandlockpolicy.SystemReadablePaths(), c.readablePaths()...) {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
 			return fmt.Errorf("SANDBOX_SANDLOCK_READABLE_PATHS: %q must be an absolute path in its shortest form, and not /", path)
 		}
@@ -145,6 +154,15 @@ func (c Config) validate() error {
 		return fmt.Errorf("sandlock network policy: %w", err)
 	}
 	return nil
+}
+
+// readablePaths returns the configured read-only paths: the shared
+// directory, when there is one, and the other paths.
+func (c Config) readablePaths() []string {
+	if c.SharedDir == "" {
+		return c.ReadablePaths
+	}
+	return append([]string{c.SharedDir}, c.ReadablePaths...)
 }
 
 func isSafePathRune(r rune) bool {

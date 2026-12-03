@@ -10,7 +10,7 @@
 | --- | --- |
 | x86_64 | `uname -m` → `x86_64` |
 | Ядро 6.12+ | `uname -r` |
-| Landlock включён | `cat /sys/kernel/security/lsm` содержит `landlock` |
+| Landlock включён | `cat /sys/kernel/security/lsm` содержит `landlock`. В LXC этого файла может не быть; тогда `python3 -c "import ctypes; print(ctypes.CDLL(None).syscall(444, None, 0, 1))"` печатает версию ABI (нужно ≥ 6) |
 | Не root | `id -u` ≠ 0 (сервис рассчитан на uid 1000) |
 | Go 1.27.4+, gcc, pkg-config, git, curl | `go version && gcc --version && pkg-config --version` |
 | Docker 24+ с Compose | `docker compose version` — нужен только для шага 4 |
@@ -18,7 +18,8 @@
 Если Linux-окружение — контейнер, в который заходят по ssh:
 
 - Landlock и seccomp берутся от ядра хоста, поэтому проверки из таблицы выполняются внутри контейнера;
-- контейнер должен быть запущен без `--privileged`, но его seccomp-профиль должен пропускать `landlock_*`, `seccomp` и `process_vm_readv`. Стандартный профиль Docker подходит; если probe падает с `EPERM`, первым делом смотреть сюда;
+- под стандартным seccomp-профилем Docker sandlock песочницу не запускает (`sandlock: popen failed`): контейнер сервиса нужен с `seccomp=unconfined`, как в `compose.yaml`. Привилегии и capabilities не нужны;
+- за прокси: `docker compose build` берёт прокси из `http_proxy`/`https_proxy`; песочницам прокси на приватном адресе открывается через `SANDBOX_SANDLOCK_NET_DENY_EXEMPT` в файле `.env`;
 - Docker внутри контейнера, скорее всего, недоступен. Тогда шаг 4 пропускается и сервис запускается напрямую (шаг 3).
 
 Для работы по ssh мне нужны: пользователь без root с домашним каталогом, доступ в интернет (модули Go, релиз sandlock, npm, PyPI) и 5–10 ГБ диска.
