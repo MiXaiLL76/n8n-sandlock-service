@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 )
@@ -90,7 +89,7 @@ func newLimitTestGateway(t *testing.T, runner *blockingRunner, tune func(*config
 	}
 	tune(cfg)
 	rec := metrics.NewAPIRecorder(true)
-	router, err := NewGatewayRouter(s, cfg, registry.New(45*time.Second), &fakeSandboxControl{}, rec, NewActivityRecorder(s, nil))
+	router, err := NewGatewayRouter(s, cfg, &fakeSandboxControl{}, rec, NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -100,8 +99,8 @@ func newLimitTestGateway(t *testing.T, runner *blockingRunner, tune func(*config
 	for id, tenant := range map[string]string{limitTestSandboxA: a.Tenant.ID, limitTestSandboxB: b.Tenant.ID} {
 		if err := s.Create(&store.SandboxRecord{
 			ID: id, Status: "running", CreatedAt: 1, LastActiveAt: time.Now().Unix(),
-			TenantID: tenant, RunnerHTTPBase: runner.URL,
-			Kind: store.KindGeneral,
+			TenantID: tenant,
+			Kind:     store.KindGeneral,
 		}); err != nil {
 			t.Fatalf("create sandbox: %v", err)
 		}

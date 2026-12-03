@@ -8,14 +8,15 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
+	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
+// newTestGateway returns a gateway whose runner is not ready, so a create
+// gets 503.
 func newTestGateway(t *testing.T, adminKey string) (http.Handler, store.SandboxStore) {
 	t.Helper()
 	s, err := store.New(":memory:")
@@ -29,7 +30,7 @@ func newTestGateway(t *testing.T, adminKey string) (http.Handler, store.SandboxS
 		MaxFileBytes:         1024,
 		DefaultMaxSandboxes:  50,
 		CodeSandboxesEnabled: true,
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	}, &fakeSandboxControl{createErr: runnerruntime.ErrRuntimeNotReady}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -152,8 +153,8 @@ func TestTenantCannotAccessOtherTenantSandbox(t *testing.T) {
 	sid := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	if err := s.Create(&store.SandboxRecord{
 		ID: sid, Status: "running", CreatedAt: 1, LastActiveAt: 1,
-		TenantID: tenantA, RunnerHTTPBase: "http://127.0.0.1:9",
-		Kind: store.KindGeneral,
+		TenantID: tenantA,
+		Kind:     store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
@@ -358,7 +359,7 @@ func TestLoweredTenantLimitBlocksCreatesAndKeepsSandboxes(t *testing.T) {
 	if rr := doJSON(t, router, http.MethodPatch, path, "admin-key", `{"max_sandboxes":4}`); rr.Code != http.StatusOK {
 		t.Fatalf("raise limit: expected %d, got %d body=%s", http.StatusOK, rr.Code, rr.Body.String())
 	}
-	// Past the quota check; no runner is registered, so placement fails.
+	// Past the quota check; the runner is not ready, so the create fails.
 	if rr := postCreateSandbox(t, router, tenant.Key.APIKey, ""); rr.Code != http.StatusServiceUnavailable {
 		t.Fatalf("create below raised limit: expected %d, got %d body=%s", http.StatusServiceUnavailable, rr.Code, rr.Body.String())
 	}

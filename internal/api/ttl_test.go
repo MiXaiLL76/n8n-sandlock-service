@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
@@ -33,17 +32,9 @@ type fakeSandboxControl struct {
 	createHook func(ctx context.Context)
 	stopHook   func(ctx context.Context, sandboxID string)
 	deleteHook func(ctx context.Context)
-	// Every SetCordon value, in order.
-	cordonCalls []bool
 }
 
 var _ SandboxControl = (*fakeSandboxControl)(nil)
-
-func (f *fakeSandboxControl) SetCordon(cordoned bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.cordonCalls = append(f.cordonCalls, cordoned)
-}
 
 func (f *fakeSandboxControl) CreateSandbox(ctx context.Context, _ string, options *runnerruntime.CreateOptions) error {
 	if f.createHook != nil {
@@ -133,14 +124,13 @@ func newSweepStore(t *testing.T) store.SandboxStore {
 func seedRunningSandbox(t *testing.T, s store.SandboxStore, id string, lastActiveAt int64, ephemeral bool) {
 	t.Helper()
 	if err := s.Create(&store.SandboxRecord{
-		ID:             id,
-		Status:         "running",
-		CreatedAt:      lastActiveAt,
-		LastActiveAt:   lastActiveAt,
-		RunnerHTTPBase: "http://127.0.0.1:9",
-		TenantID:       store.AdminTenantID,
-		Ephemeral:      ephemeral,
-		Kind:           store.KindGeneral,
+		ID:           id,
+		Status:       "running",
+		CreatedAt:    lastActiveAt,
+		LastActiveAt: lastActiveAt,
+		TenantID:     store.AdminTenantID,
+		Ephemeral:    ephemeral,
+		Kind:         store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("seed sandbox %s: %v", id, err)
 	}
@@ -159,7 +149,7 @@ func mustGet(t *testing.T, s store.SandboxStore, id string) *store.SandboxRecord
 // tests cover the config gating as well as each sweep's own logic.
 func runSweep(t *testing.T, s store.SandboxStore, control SandboxControl, cfg *config.APIConfig, now time.Time) {
 	t.Helper()
-	if err := sweepIdleSandboxes(context.Background(), s, registry.New(45*time.Second), control, cfg, now); err != nil {
+	if err := sweepIdleSandboxes(context.Background(), s, control, cfg, now); err != nil {
 		t.Fatalf("sweep: %v", err)
 	}
 }
@@ -494,7 +484,7 @@ func TestIdleStopSweepBoundsConcurrency(t *testing.T) {
 
 	done := make(chan sweepStats, 1)
 	go func() {
-		done <- sweepIdleStopSandboxes(context.Background(), s, registry.New(45*time.Second), fake, cfg, now)
+		done <- sweepIdleStopSandboxes(context.Background(), s, fake, cfg, now)
 	}()
 
 	waitFor(t, "the pool to fill", func() bool { return inFlight.Load() == limit })
@@ -544,7 +534,7 @@ func TestIdleStopSweepAbandonsHangingStops(t *testing.T) {
 	}
 
 	start := time.Now()
-	stats := sweepIdleStopSandboxes(context.Background(), s, registry.New(45*time.Second), fake, cfg, now)
+	stats := sweepIdleStopSandboxes(context.Background(), s, fake, cfg, now)
 	if elapsed := time.Since(start); elapsed > 10*runnerLifecycleBudget {
 		t.Fatalf("sweep took %s with a %s per-call budget: the hanging stops held the sweep", elapsed, runnerLifecycleBudget)
 	}
@@ -563,7 +553,7 @@ func TestIdleStopSweepAbandonsHangingStops(t *testing.T) {
 	}
 
 	hang.Store(false)
-	stats = sweepIdleStopSandboxes(context.Background(), s, registry.New(45*time.Second), fake, cfg, now.Add(cfg.IdleSweepInterval))
+	stats = sweepIdleStopSandboxes(context.Background(), s, fake, cfg, now.Add(cfg.IdleSweepInterval))
 	if stats.acted != 2 || stats.failed != 0 {
 		t.Fatalf("retry stats = %+v, want the 2 abandoned stops to succeed", stats)
 	}

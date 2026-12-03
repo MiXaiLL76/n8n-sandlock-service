@@ -122,26 +122,23 @@ func IsAdminTenantID(tenantID string) bool {
 
 // SandboxRecord is the in-memory representation of a row in the sandboxes table.
 type SandboxRecord struct {
-	ID                    string
-	Status                string
-	CreatedAt             int64
-	LastActiveAt          int64
-	RootfsPath            string
-	SocketPath            string
-	ContainerIP           string
-	DaemonPort            int
-	RunnerID              string // Runner that hosts this sandbox (from registration)
-	RunnerHTTPBase        string // Base URL to reach that runner's HTTP API (for proxying)
-	RunnerControlGRPCAddr string // host:port for SandboxControl gRPC
-	TenantID              string // AdminTenantID = admin-owned; otherwise a tenants.id UUID
-	Ephemeral             bool   // Deleted instead of stopped when idle; never enters "stopped"
-	Egress                string // Outbound network policy: "public" or "none"; fixed at creation
-	Kind                  Kind   // Required on create
-	Name                  string // Code sandboxes: chosen by the client, unique per tenant among those not draining
-	OptionsHash           string // Code sandboxes: hash of the options the sandbox was created with
-	IdleTimeoutMs         int64  // Code sandboxes: 0 = not set
-	MaxAgeMs              int64  // Code sandboxes: 0 = not set
-	DrainingSince         int64  // Unix seconds the sandbox started draining; 0 = not draining
+	ID            string
+	Status        string
+	CreatedAt     int64
+	LastActiveAt  int64
+	RootfsPath    string
+	SocketPath    string
+	ContainerIP   string
+	DaemonPort    int
+	TenantID      string // AdminTenantID = admin-owned; otherwise a tenants.id UUID
+	Ephemeral     bool   // Deleted instead of stopped when idle; never enters "stopped"
+	Egress        string // Outbound network policy: "public" or "none"; fixed at creation
+	Kind          Kind   // Required on create
+	Name          string // Code sandboxes: chosen by the client, unique per tenant among those not draining
+	OptionsHash   string // Code sandboxes: hash of the options the sandbox was created with
+	IdleTimeoutMs int64  // Code sandboxes: 0 = not set
+	MaxAgeMs      int64  // Code sandboxes: 0 = not set
+	DrainingSince int64  // Unix seconds the sandbox started draining; 0 = not draining
 }
 
 // Tenant is a provisioned consumer of the sandbox API (e.g. an n8n instance).
@@ -252,9 +249,6 @@ func scanRecord(row scanner) (*SandboxRecord, error) {
 		&r.SocketPath,
 		&r.ContainerIP,
 		&r.DaemonPort,
-		&r.RunnerID,
-		&r.RunnerHTTPBase,
-		&r.RunnerControlGRPCAddr,
 		&r.TenantID,
 		&r.Ephemeral,
 		&r.Egress,

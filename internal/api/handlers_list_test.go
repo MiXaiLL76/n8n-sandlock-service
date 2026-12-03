@@ -21,7 +21,7 @@ func newListFixture(t *testing.T) (router http.Handler, tenantA, tenantB, keyA, 
 	seed := func(id, tenantID string, createdAt int64) {
 		if err := s.Create(&store.SandboxRecord{
 			ID: id, Status: "running", CreatedAt: createdAt, LastActiveAt: createdAt,
-			TenantID: tenantID, Egress: "public", RunnerHTTPBase: "http://127.0.0.1:9",
+			TenantID: tenantID, Egress: "public",
 			Kind: store.KindGeneral,
 		}); err != nil {
 			t.Fatalf("create sandbox %s: %v", id, err)
@@ -120,7 +120,7 @@ func TestListAndGetSandboxCanonicaliseLegacyTenantID(t *testing.T) {
 	const legacy = "dddddddd-0000-4000-8000-000000000004"
 	if err := s.Create(&store.SandboxRecord{
 		ID: legacy, Status: "running", CreatedAt: 1, LastActiveAt: 1,
-		TenantID: "", Egress: "public", RunnerHTTPBase: "http://127.0.0.1:9",
+		TenantID: "", Egress: "public",
 		Kind: store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("create legacy sandbox: %v", err)

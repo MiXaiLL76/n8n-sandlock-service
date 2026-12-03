@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 	runnerhttp "github.com/mixaill76/n8n-sandlock-service/internal/runner"
@@ -36,12 +35,11 @@ func TestSandboxProxyReapsStoreOnRunnerSandboxGone(t *testing.T) {
 
 	sandboxID := "11111111-1111-4111-8111-111111111111"
 	if err := s.Create(&store.SandboxRecord{
-		ID:             sandboxID,
-		Status:         "stopped",
-		CreatedAt:      time.Now().Unix(),
-		LastActiveAt:   time.Now().Unix(),
-		RunnerHTTPBase: runner.URL,
-		Kind:           store.KindGeneral,
+		ID:           sandboxID,
+		Status:       "stopped",
+		CreatedAt:    time.Now().Unix(),
+		LastActiveAt: time.Now().Unix(),
+		Kind:         store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("Create() failed: %v", err)
 	}
@@ -49,7 +47,7 @@ func TestSandboxProxyReapsStoreOnRunnerSandboxGone(t *testing.T) {
 	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:      map[string]struct{}{"public-key": {}},
 		MaxFileBytes: 1024,
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	}, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -109,12 +107,11 @@ func TestSandboxProxyDoesNotMarkActiveWhenReapDeleteFails(t *testing.T) {
 	sandboxID := "44444444-4444-4444-8444-444444444444"
 	lastActive := time.Now().Unix() - 3600
 	if err := s.Create(&store.SandboxRecord{
-		ID:             sandboxID,
-		Status:         "stopped",
-		CreatedAt:      lastActive,
-		LastActiveAt:   lastActive,
-		RunnerHTTPBase: runner.URL,
-		Kind:           store.KindGeneral,
+		ID:           sandboxID,
+		Status:       "stopped",
+		CreatedAt:    lastActive,
+		LastActiveAt: lastActive,
+		Kind:         store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("Create() failed: %v", err)
 	}
@@ -123,7 +120,7 @@ func TestSandboxProxyDoesNotMarkActiveWhenReapDeleteFails(t *testing.T) {
 	router, err := NewGatewayRouter(deleteFailingStore{s}, &config.APIConfig{
 		APIKeys:      map[string]struct{}{"public-key": {}},
 		MaxFileBytes: 1024,
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), activity)
+	}, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), activity, WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -170,12 +167,11 @@ func TestSandboxProxyKeepsStoreOnRunnerExecutionNotFound(t *testing.T) {
 
 	sandboxID := "22222222-2222-4222-8222-222222222222"
 	if err := s.Create(&store.SandboxRecord{
-		ID:             sandboxID,
-		Status:         "running",
-		CreatedAt:      time.Now().Unix(),
-		LastActiveAt:   time.Now().Unix(),
-		RunnerHTTPBase: runner.URL,
-		Kind:           store.KindGeneral,
+		ID:           sandboxID,
+		Status:       "running",
+		CreatedAt:    time.Now().Unix(),
+		LastActiveAt: time.Now().Unix(),
+		Kind:         store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("Create() failed: %v", err)
 	}
@@ -183,7 +179,7 @@ func TestSandboxProxyKeepsStoreOnRunnerExecutionNotFound(t *testing.T) {
 	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:      map[string]struct{}{"public-key": {}},
 		MaxFileBytes: 1024,
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	}, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -237,12 +233,12 @@ func TestSandboxProxyKeepsStoreOnDaemonForgedSandboxGone(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /sandboxes/{id}/executions", runnerhttp.ExecProxyHandler(rt, runnerCfg, nil))
 	mux.HandleFunc("GET /sandboxes/{id}/files", runnerhttp.ProxyHandler(rt, runnerCfg, nil))
-	runner := newTestRunnerServer(t, mux)
+	newTestRunnerServer(t, mux)
 
 	router, s := newTestGateway(t, "admin-key")
 	sandboxID := "55555555-5555-4555-8555-555555555555"
 	if err := s.Create(&store.SandboxRecord{
-		ID: sandboxID, Status: "running", CreatedAt: 1, LastActiveAt: 1, RunnerHTTPBase: runner.URL,
+		ID: sandboxID, Status: "running", CreatedAt: 1, LastActiveAt: 1,
 		Kind: store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("Create() failed: %v", err)

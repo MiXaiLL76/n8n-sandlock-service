@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 )
@@ -291,7 +290,7 @@ func newCachingTestGateways(t *testing.T, pods int) ([]http.Handler, *keyLookupC
 	}
 	routers := make([]http.Handler, pods)
 	for i := range routers {
-		routers[i], err = NewGatewayRouter(cs, cfg, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(cs, nil))
+		routers[i], err = NewGatewayRouter(cs, cfg, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(cs, nil), WithRunnerTransport(testRunnerTransport(t)))
 		if err != nil {
 			t.Fatalf("create gateway router: %v", err)
 		}
@@ -408,7 +407,7 @@ func TestRevokeClearsTheCacheEvenWhenTheStoreReportsAnError(t *testing.T) {
 		APIKeys:        map[string]struct{}{"admin-key": {}},
 		MaxFileBytes:   1024,
 		APIKeyCacheTTL: time.Minute,
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	}, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}

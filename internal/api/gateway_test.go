@@ -1,18 +1,20 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 )
@@ -27,7 +29,7 @@ func TestGatewayHandlesSandboxList(t *testing.T) {
 	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:      map[string]struct{}{"public-key": {}},
 		MaxFileBytes: 1024,
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	}, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -51,7 +53,7 @@ func TestGatewayHandlesSandboxList(t *testing.T) {
 // The archive route has no size limit of its own, only the body cap.
 func TestGatewayCapsArchiveBody(t *testing.T) {
 	var received atomic.Int64
-	runner := newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n, _ := io.Copy(io.Discard, r.Body)
 		received.Add(n)
 		w.WriteHeader(http.StatusOK)
@@ -61,8 +63,8 @@ func TestGatewayCapsArchiveBody(t *testing.T) {
 	sid := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	if err := s.Create(&store.SandboxRecord{
 		ID: sid, Status: "running", CreatedAt: 1, LastActiveAt: 1,
-		TenantID: store.AdminTenantID, RunnerHTTPBase: runner.URL,
-		Kind: store.KindGeneral,
+		TenantID: store.AdminTenantID,
+		Kind:     store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
@@ -90,7 +92,7 @@ func TestGatewayRejectsMissingPublicAPIKey(t *testing.T) {
 	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:      map[string]struct{}{"public-key": {}},
 		MaxFileBytes: 1024,
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	}, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -114,7 +116,7 @@ func TestGatewayMetricsEndpointEnabledBypassesAuth(t *testing.T) {
 	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:      map[string]struct{}{"public-key": {}},
 		MaxFileBytes: 1024,
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(true), NewActivityRecorder(s, nil))
+	}, &fakeSandboxControl{}, metrics.NewAPIRecorder(true), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -157,7 +159,7 @@ func TestGatewayRejectsOtherMethodsOnPublicPaths(t *testing.T) {
 	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:      map[string]struct{}{"public-key": {}},
 		MaxFileBytes: 1024,
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(true), NewActivityRecorder(s, nil))
+	}, &fakeSandboxControl{}, metrics.NewAPIRecorder(true), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -213,7 +215,7 @@ func TestGatewayMetricsEndpointDisabledReturns404(t *testing.T) {
 	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:      map[string]struct{}{"public-key": {}},
 		MaxFileBytes: 1024,
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	}, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -241,7 +243,7 @@ func TestGatewayServesCodeSandboxesOnlyWhenEnabled(t *testing.T) {
 				APIKeys:              map[string]struct{}{"public-key": {}},
 				MaxFileBytes:         1024,
 				CodeSandboxesEnabled: enabled,
-			}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+			}, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 			if err != nil {
 				t.Fatalf("create gateway router: %v", err)
 			}
@@ -283,7 +285,7 @@ func TestGatewayOmitsMetricsWhenOnDedicatedListener(t *testing.T) {
 		MaxFileBytes:      1024,
 		ListenAddr:        ":8080",
 		MetricsListenAddr: ":9100",
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(true), NewActivityRecorder(s, nil))
+	}, &fakeSandboxControl{}, metrics.NewAPIRecorder(true), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -308,10 +310,55 @@ func TestGatewayOmitsMetricsWhenOnDedicatedListener(t *testing.T) {
 	}
 }
 
+// runnerAddressByTest maps the name of a test to the address of its stand-in
+// runner.
+var runnerAddressByTest sync.Map
+
 // newTestRunnerServer starts a stand-in for the HTTP handler of the runner.
+// The routers of the test and of its parent tests reach it.
 func newTestRunnerServer(t *testing.T, handler http.Handler) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
+	for name := t.Name(); ; {
+		runnerAddressByTest.Store(name, server.Listener.Addr().String())
+		parent, _, isSubtest := cutLast(name, "/")
+		if !isSubtest {
+			break
+		}
+		name = parent
+	}
 	return server
+}
+
+// testRunnerTransport dials the stand-in runner of the test or of one of its
+// parent tests. The test can start the runner after the router.
+func testRunnerTransport(t *testing.T) http.RoundTripper {
+	t.Helper()
+	testName := t.Name()
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			for name := testName; ; {
+				if address, ok := runnerAddressByTest.Load(name); ok {
+					return (&net.Dialer{}).DialContext(ctx, network, address.(string))
+				}
+				parent, _, isSubtest := cutLast(name, "/")
+				if !isSubtest {
+					return nil, errors.New("the test has no stand-in runner")
+				}
+				name = parent
+			}
+		},
+	}
+	t.Cleanup(transport.CloseIdleConnections)
+	return transport
+}
+
+// cutLast cuts text at the last separator.
+func cutLast(text, separator string) (before, after string, found bool) {
+	index := strings.LastIndex(text, separator)
+	if index < 0 {
+		return text, "", false
+	}
+	return text[:index], text[index+len(separator):], true
 }

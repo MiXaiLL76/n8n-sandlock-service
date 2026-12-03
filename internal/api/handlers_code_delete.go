@@ -100,7 +100,7 @@ func handleDeleteCodeSandboxByName(s codeSandboxStore, control SandboxControl, m
 			})
 			if err != nil {
 				slog.ErrorContext(r.Context(), "delete code sandbox by name failed",
-					"sandbox_id", found.ID, "runner_id", found.RunnerID, "error", err)
+					"sandbox_id", found.ID, "error", err)
 				if firstErr == nil {
 					firstErr = err
 				}

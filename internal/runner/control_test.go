@@ -10,14 +10,13 @@ import (
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 	"github.com/mixaill76/n8n-sandlock-service/internal/runner/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/runner/cordon"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
 const controlTestSandboxID = "11111111-1111-4111-8111-111111111111"
 
 func newTestControl(runtime runnerruntime.Runtime, cfg *config.Config) *Control {
-	return &Control{Runtime: runtime, Config: cfg, Metrics: metrics.NewRunnerRecorder(true), Cordon: cordon.New()}
+	return &Control{Runtime: runtime, Config: cfg, Metrics: metrics.NewRunnerRecorder(true)}
 }
 
 type stopWakeRuntime struct {
@@ -194,27 +193,6 @@ func TestControlCreateSandboxChecksCode(t *testing.T) {
 				t.Fatalf("runtime options = %+v, want the code options", rt.opts)
 			}
 		})
-	}
-}
-
-// A cordoned runner refuses creates as a capacity refusal, before the runtime
-// is asked. Uncordoning lets them through.
-func TestControlCreateSandboxRefusedWhileCordoned(t *testing.T) {
-	rt := &createOptsRuntime{}
-	control := newTestControl(rt, &config.Config{})
-
-	control.SetCordon(true)
-	err := control.CreateSandbox(context.Background(), controlTestSandboxID, nil)
-	if !errors.Is(err, runnerruntime.ErrCapacityExhausted) {
-		t.Fatalf("CreateSandbox() while cordoned = %v, want a capacity refusal", err)
-	}
-	if rt.opts != nil {
-		t.Fatal("runtime was asked to create while cordoned")
-	}
-
-	control.SetCordon(false)
-	if err := control.CreateSandbox(context.Background(), controlTestSandboxID, nil); err != nil {
-		t.Fatalf("CreateSandbox() after uncordon failed: %v", err)
 	}
 }
 

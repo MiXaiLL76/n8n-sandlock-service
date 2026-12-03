@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
@@ -41,18 +40,18 @@ func newCodeProxyTestGateway(t *testing.T) (http.Handler, store.SandboxStore, *A
 	cfg.CodeSandboxesEnabled = true
 	cfg.ActivityWriteInterval = time.Hour
 	activity := NewActivityRecorder(s, cfg)
-	router, err := NewGatewayRouter(s, cfg, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), activity)
+	router, err := NewGatewayRouter(s, cfg, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), activity, WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
 	return router, s, activity
 }
 
-func createCodeProxySandbox(t *testing.T, s store.SandboxStore, id, tenantID, runnerURL string, kind store.Kind, lastActiveAt int64) {
+func createCodeProxySandbox(t *testing.T, s store.SandboxStore, id, tenantID string, kind store.Kind, lastActiveAt int64) {
 	t.Helper()
 	if err := s.Create(&store.SandboxRecord{
 		ID: id, Status: "running", CreatedAt: lastActiveAt, LastActiveAt: lastActiveAt,
-		TenantID: tenantID, RunnerHTTPBase: runnerURL, Ephemeral: true,
+		TenantID: tenantID, Ephemeral: true,
 		Kind: kind, Name: "scope-" + id,
 	}); err != nil {
 		t.Fatalf("create sandbox: %v", err)
@@ -70,7 +69,7 @@ func postTask(router http.Handler, id, apiKey, body string) *httptest.ResponseRe
 
 func TestCodeTaskIsProxiedToRunner(t *testing.T) {
 	var gotPath, gotKey, gotContentType, gotBody string
-	runner := newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotKey, gotContentType = r.URL.Path, r.Header.Get("X-Api-Key"), r.Header.Get("Content-Type")
 		b, _ := io.ReadAll(r.Body)
 		gotBody = string(b)
@@ -81,7 +80,7 @@ func TestCodeTaskIsProxiedToRunner(t *testing.T) {
 	router, s, activity := newCodeProxyTestGateway(t)
 	tenant := mintTenantKey(t, router, `{"name":"code"}`)
 	stale := time.Now().Unix() - 60
-	createCodeProxySandbox(t, s, codeProxySandboxID, tenant.Tenant.ID, runner.URL, store.KindCode, stale)
+	createCodeProxySandbox(t, s, codeProxySandboxID, tenant.Tenant.ID, store.KindCode, stale)
 
 	rr := postTask(router, codeProxySandboxID, tenant.Key.APIKey, "parts")
 	if rr.Code != http.StatusOK || rr.Body.String() != `{"type":"done"}`+"\n" {
@@ -109,7 +108,7 @@ func TestCodeTaskIsProxiedToRunner(t *testing.T) {
 func TestCodeTaskDeleteIsProxiedToRunner(t *testing.T) {
 	var runnerHits atomic.Int32
 	var gotMethod, gotPath string
-	runner := newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		runnerHits.Add(1)
 		gotMethod, gotPath = r.Method, r.URL.Path
 		w.WriteHeader(http.StatusAccepted)
@@ -117,7 +116,7 @@ func TestCodeTaskDeleteIsProxiedToRunner(t *testing.T) {
 
 	router, s, _ := newCodeProxyTestGateway(t)
 	tenant := mintTenantKey(t, router, `{"name":"code"}`)
-	createCodeProxySandbox(t, s, codeProxySandboxID, tenant.Tenant.ID, runner.URL, store.KindCode, time.Now().Unix())
+	createCodeProxySandbox(t, s, codeProxySandboxID, tenant.Tenant.ID, store.KindCode, time.Now().Unix())
 
 	for taskID, want := range map[string]int{"t_1": http.StatusAccepted, "bad.id": http.StatusBadRequest} {
 		req := httptest.NewRequest(http.MethodDelete, "/code/sandboxes/"+codeProxySandboxID+"/tasks/"+taskID, nil)
@@ -142,7 +141,7 @@ func TestCodeTaskDeleteIsProxiedToRunner(t *testing.T) {
 func TestCodeTaskStreamsBothWays(t *testing.T) {
 	firstPartRead := make(chan struct{})
 	firstEventRead := make(chan struct{})
-	runner := newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		buf := make([]byte, len("first"))
 		if _, err := io.ReadFull(r.Body, buf); err != nil || string(buf) != "first" {
 			t.Errorf("first part = %q, %v", buf, err)
@@ -164,7 +163,7 @@ func TestCodeTaskStreamsBothWays(t *testing.T) {
 	}))
 
 	router, s, _ := newCodeProxyTestGateway(t)
-	createCodeProxySandbox(t, s, codeProxySandboxID, store.AdminTenantID, runner.URL, store.KindCode, time.Now().Unix())
+	createCodeProxySandbox(t, s, codeProxySandboxID, store.AdminTenantID, store.KindCode, time.Now().Unix())
 	api := httptest.NewServer(router)
 	defer api.Close()
 
@@ -209,7 +208,7 @@ func TestCodeTaskStreamsBothWays(t *testing.T) {
 // A runner that refuses a task before the upload ends gets its answer to the
 // client while the client still holds the upload open.
 func TestCodeTaskRelaysEarlyRejection(t *testing.T) {
-	runner := newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).EnableFullDuplex()
 		buf := make([]byte, len("spec"))
 		if _, err := io.ReadFull(r.Body, buf); err != nil {
@@ -221,7 +220,7 @@ func TestCodeTaskRelaysEarlyRejection(t *testing.T) {
 	}))
 
 	router, s, _ := newCodeProxyTestGateway(t)
-	createCodeProxySandbox(t, s, codeProxySandboxID, store.AdminTenantID, runner.URL, store.KindCode, time.Now().Unix())
+	createCodeProxySandbox(t, s, codeProxySandboxID, store.AdminTenantID, store.KindCode, time.Now().Unix())
 	handlerDone := make(chan struct{})
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(handlerDone)
@@ -261,7 +260,7 @@ func TestCodeTaskRelaysEarlyRejection(t *testing.T) {
 // API.
 func TestCodeTaskRefusesSandboxesTheCallerCannotUse(t *testing.T) {
 	var upstreamHits atomic.Int64
-	runner := newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		upstreamHits.Add(1)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -278,10 +277,10 @@ func TestCodeTaskRefusesSandboxesTheCallerCannotUse(t *testing.T) {
 		adminCode = "aaaaaaaa-4444-4444-8444-aaaaaaaaaaaa"
 		missing   = "aaaaaaaa-5555-4555-8555-aaaaaaaaaaaa"
 	)
-	createCodeProxySandbox(t, s, ownCode, a.Tenant.ID, runner.URL, store.KindCode, now)
-	createCodeProxySandbox(t, s, ownIdle, a.Tenant.ID, runner.URL, store.KindCode, 1)
-	createCodeProxySandbox(t, s, ownOther, a.Tenant.ID, runner.URL, store.KindGeneral, now)
-	createCodeProxySandbox(t, s, adminCode, store.AdminTenantID, runner.URL, store.KindCode, now)
+	createCodeProxySandbox(t, s, ownCode, a.Tenant.ID, store.KindCode, now)
+	createCodeProxySandbox(t, s, ownIdle, a.Tenant.ID, store.KindCode, 1)
+	createCodeProxySandbox(t, s, ownOther, a.Tenant.ID, store.KindGeneral, now)
+	createCodeProxySandbox(t, s, adminCode, store.AdminTenantID, store.KindCode, now)
 
 	for _, tc := range []struct {
 		name, id, key string
@@ -322,14 +321,14 @@ func TestCodeTaskCapsBody(t *testing.T) {
 		{maxBody + 1, http.StatusBadRequest},
 	} {
 		var received atomic.Int64
-		runner := newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			n, _ := io.Copy(io.Discard, r.Body)
 			received.Add(n)
 			w.WriteHeader(http.StatusOK)
 		}))
 
 		router, s, _ := newCodeProxyTestGateway(t)
-		createCodeProxySandbox(t, s, codeProxySandboxID, store.AdminTenantID, runner.URL, store.KindCode, time.Now().Unix())
+		createCodeProxySandbox(t, s, codeProxySandboxID, store.AdminTenantID, store.KindCode, time.Now().Unix())
 
 		rr := postTask(router, codeProxySandboxID, "admin-key", strings.Repeat("x", int(tc.size)))
 		if rr.Code != tc.want {
@@ -345,7 +344,7 @@ func TestCodeTaskCapsBody(t *testing.T) {
 // reaches the client as the runner sent it.
 func TestCodeTaskRelaysRunnerRejection(t *testing.T) {
 	const body = `{"error":"sandbox is full","reason":"sandbox_full"}`
-	runner := newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Retry-After", "1")
 		w.WriteHeader(http.StatusTooManyRequests)
@@ -353,7 +352,7 @@ func TestCodeTaskRelaysRunnerRejection(t *testing.T) {
 	}))
 
 	router, s, _ := newCodeProxyTestGateway(t)
-	createCodeProxySandbox(t, s, codeProxySandboxID, store.AdminTenantID, runner.URL, store.KindCode, time.Now().Unix())
+	createCodeProxySandbox(t, s, codeProxySandboxID, store.AdminTenantID, store.KindCode, time.Now().Unix())
 
 	rr := postTask(router, codeProxySandboxID, "admin-key", "parts")
 	if rr.Code != http.StatusTooManyRequests || rr.Body.String() != body || rr.Header().Get("Retry-After") != "1" {
@@ -362,13 +361,13 @@ func TestCodeTaskRelaysRunnerRejection(t *testing.T) {
 }
 
 func TestCodeTaskDropsSandboxTheRunnerNoLongerKnows(t *testing.T) {
-	runner := newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		sandboxproxy.MarkSandboxGone(w.Header())
 		w.WriteHeader(http.StatusNotFound)
 	}))
 
 	router, s, _ := newCodeProxyTestGateway(t)
-	createCodeProxySandbox(t, s, codeProxySandboxID, store.AdminTenantID, runner.URL, store.KindCode, time.Now().Unix())
+	createCodeProxySandbox(t, s, codeProxySandboxID, store.AdminTenantID, store.KindCode, time.Now().Unix())
 
 	if rr := postTask(router, codeProxySandboxID, "admin-key", "parts"); rr.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404: %s", rr.Code, rr.Body.String())

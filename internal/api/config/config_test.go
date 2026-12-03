@@ -40,10 +40,6 @@ func TestLoadAPIParsesDefaults(t *testing.T) {
 		t.Error("expected test-key in APIKeys")
 	}
 
-	if cfg.HeartbeatGrace != 45*time.Second {
-		t.Errorf("expected HeartbeatGrace 45s, got %s", cfg.HeartbeatGrace)
-	}
-
 	if cfg.IdleStopAfter != time.Hour {
 		t.Errorf("expected IdleStopAfter 1h, got %s", cfg.IdleStopAfter)
 	}
@@ -54,10 +50,6 @@ func TestLoadAPIParsesDefaults(t *testing.T) {
 
 	if cfg.IdleDeleteSafetyBuffer != time.Minute {
 		t.Errorf("expected IdleDeleteSafetyBuffer 1m, got %s", cfg.IdleDeleteSafetyBuffer)
-	}
-
-	if cfg.OrphanReapBuffer != 5*time.Minute {
-		t.Errorf("expected OrphanReapBuffer 5m, got %s", cfg.OrphanReapBuffer)
 	}
 
 	if cfg.IdleSweepConcurrency != 8 {
@@ -78,32 +70,6 @@ func TestLoadAPIParsesDefaults(t *testing.T) {
 
 	if cfg.ResolvedMetricsListenAddr() != ":8080" {
 		t.Errorf("expected ResolvedMetricsListenAddr :8080, got %s", cfg.ResolvedMetricsListenAddr())
-	}
-}
-
-func TestLoadAPIHeartbeatGraceFromEnv(t *testing.T) {
-	t.Setenv("SANDBOX_API_KEYS", "test-key")
-	t.Setenv("SANDBOX_API_RUNNER_HEARTBEAT_GRACE", "90s")
-
-	cfg, err := LoadAPI()
-	if err != nil {
-		t.Fatalf("LoadAPI() failed: %v", err)
-	}
-	if cfg.HeartbeatGrace != 90*time.Second {
-		t.Fatalf("HeartbeatGrace: want 90s, got %s", cfg.HeartbeatGrace)
-	}
-}
-
-func TestLoadAPIScalerURLTrimsTrailingSlash(t *testing.T) {
-	t.Setenv("SANDBOX_API_KEYS", "test-key")
-	t.Setenv("SANDBOX_API_SCALER_URL", " http://scaler.internal:8090// ")
-
-	cfg, err := LoadAPI()
-	if err != nil {
-		t.Fatalf("LoadAPI() failed: %v", err)
-	}
-	if cfg.ScalerURL != "http://scaler.internal:8090" {
-		t.Fatalf("ScalerURL: want http://scaler.internal:8090, got %q", cfg.ScalerURL)
 	}
 }
 
@@ -164,15 +130,6 @@ func TestLoadAPIRejectsInvalidDefaultMaxSandboxes(t *testing.T) {
 				t.Fatalf("expected LoadAPI to reject SANDBOX_API_DEFAULT_MAX_SANDBOXES=%q", v)
 			}
 		})
-	}
-}
-
-func TestLoadAPIRejectsInvalidHeartbeatGrace(t *testing.T) {
-	t.Setenv("SANDBOX_API_KEYS", "test-key")
-	t.Setenv("SANDBOX_API_RUNNER_HEARTBEAT_GRACE", "0s")
-
-	if _, err := LoadAPI(); err == nil {
-		t.Fatal("expected LoadAPI to reject SANDBOX_API_RUNNER_HEARTBEAT_GRACE=0s")
 	}
 }
 
@@ -251,49 +208,6 @@ func TestLoadAPIRejectsProvisionerKeysWithUnlimitedDefaultQuota(t *testing.T) {
 	t.Setenv("SANDBOX_API_PROVISIONER_KEYS", "")
 	if _, err := LoadAPI(); err != nil {
 		t.Fatalf("LoadAPI() without provisioner keys: %v", err)
-	}
-}
-
-func TestLoadAPIParsesScalerKeys(t *testing.T) {
-	t.Setenv("SANDBOX_API_KEYS", "admin-key")
-	t.Setenv("SANDBOX_API_SCALER_KEYS", " scaler-a,,scaler-b ")
-
-	cfg, err := LoadAPI()
-	if err != nil {
-		t.Fatalf("LoadAPI() failed: %v", err)
-	}
-	if len(cfg.ScalerKeys) != 2 {
-		t.Fatalf("expected 2 scaler keys, got %v", cfg.ScalerKeys)
-	}
-	for _, k := range []string{"scaler-a", "scaler-b"} {
-		if _, ok := cfg.ScalerKeys[k]; !ok {
-			t.Errorf("expected %q in ScalerKeys", k)
-		}
-	}
-}
-
-func TestLoadAPIScalerKeysOptional(t *testing.T) {
-	t.Setenv("SANDBOX_API_KEYS", "test-key")
-	t.Setenv("SANDBOX_API_SCALER_KEYS", "")
-
-	cfg, err := LoadAPI()
-	if err != nil {
-		t.Fatalf("LoadAPI() failed: %v", err)
-	}
-	if len(cfg.ScalerKeys) != 0 {
-		t.Fatalf("expected no scaler keys, got %v", cfg.ScalerKeys)
-	}
-}
-
-func TestLoadAPIRejectsScalerKeyInAnotherSet(t *testing.T) {
-	t.Setenv("SANDBOX_API_KEYS", "admin-key")
-	t.Setenv("SANDBOX_API_PROVISIONER_KEYS", "prov-key")
-
-	for _, shared := range []string{"admin-key", "prov-key"} {
-		t.Setenv("SANDBOX_API_SCALER_KEYS", "scaler-only,"+shared)
-		if _, err := LoadAPI(); err == nil {
-			t.Errorf("expected LoadAPI() to fail when scaler key %q is also in another set", shared)
-		}
 	}
 }
 

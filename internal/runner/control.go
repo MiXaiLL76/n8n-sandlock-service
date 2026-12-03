@@ -12,7 +12,6 @@ import (
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 	"github.com/mixaill76/n8n-sandlock-service/internal/runner/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/runner/cordon"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
@@ -21,7 +20,6 @@ type Control struct {
 	Runtime runnerruntime.Runtime
 	Config  *config.Config
 	Metrics *metrics.RunnerRecorder
-	Cordon  *cordon.State
 }
 
 var errInvalidSandboxID = errors.New("invalid sandbox id")
@@ -40,9 +38,6 @@ func withTrace(ctx context.Context) context.Context {
 // ErrCapacityExhausted, ErrRuntimeNotReady, ErrInvalidCreateRequest or
 // ErrCodeSandboxesUnsupported of the runtime package.
 func (c *Control) CreateSandbox(ctx context.Context, sandboxID string, options *runnerruntime.CreateOptions) error {
-	if c.Cordon.Cordoned() {
-		return fmt.Errorf("runner is cordoned: %w", runnerruntime.ErrCapacityExhausted)
-	}
 	if err := c.Runtime.Ready(ctx); err != nil {
 		return fmt.Errorf("%w: %w", runnerruntime.ErrRuntimeNotReady, err)
 	}
@@ -118,9 +113,4 @@ func (c *Control) DeleteSandbox(ctx context.Context, sandboxID string) error {
 		return nil
 	}
 	return err
-}
-
-// SetCordon cordons or uncordons the runner.
-func (c *Control) SetCordon(cordoned bool) {
-	c.Cordon.Set(cordoned)
 }

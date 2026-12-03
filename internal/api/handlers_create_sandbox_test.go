@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
@@ -58,9 +57,9 @@ func TestCreateSandboxFailureIsTraceCorrelated(t *testing.T) {
 	logs := captureLogs(t)
 	router, _ := newTestGateway(t, "admin-key")
 
-	// No runner ever registered, so the create fails at runner selection.
+	// The runner is not ready, so the create fails there.
 	if rr := postCreateSandbox(t, router, "admin-key", ""); rr.Code != http.StatusServiceUnavailable {
-		t.Fatalf("create without runners: expected %d, got %d body=%s", http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+		t.Fatalf("create without a ready runner: expected %d, got %d body=%s", http.StatusServiceUnavailable, rr.Code, rr.Body.String())
 	}
 
 	traceIDs := map[string]string{}
@@ -69,7 +68,7 @@ func TestCreateSandboxFailureIsTraceCorrelated(t *testing.T) {
 		traceIDs[msg], _ = event["trace_id"].(string)
 	}
 
-	failure := traceIDs["create sandbox failed: no eligible runners"]
+	failure := traceIDs["create sandbox failed: runner not ready"]
 	if len(failure) != 32 {
 		t.Fatalf("failure event trace_id = %q, want a 32 hex character id", failure)
 	}
@@ -86,8 +85,8 @@ func TestCreateSandboxClientIDCrossTenantConflict(t *testing.T) {
 	sid := "11111111-1111-4111-8111-111111111111"
 	if err := s.Create(&store.SandboxRecord{
 		ID: sid, Status: "running", CreatedAt: 1, LastActiveAt: time.Now().Unix(),
-		TenantID: a.Tenant.ID, RunnerHTTPBase: "http://127.0.0.1:9",
-		Kind: store.KindGeneral,
+		TenantID: a.Tenant.ID,
+		Kind:     store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("seed sandbox: %v", err)
 	}
@@ -114,8 +113,8 @@ func TestCreateSandboxClientIDAdminOwnedUnavailableToTenant(t *testing.T) {
 	sid := "22222222-2222-4222-8222-222222222222"
 	if err := s.Create(&store.SandboxRecord{
 		ID: sid, Status: "running", CreatedAt: 1, LastActiveAt: time.Now().Unix(),
-		TenantID: store.AdminTenantID, RunnerHTTPBase: "http://127.0.0.1:9",
-		Kind: store.KindGeneral,
+		TenantID: store.AdminTenantID,
+		Kind:     store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("seed sandbox: %v", err)
 	}
@@ -134,8 +133,8 @@ func TestCreateSandboxClientIDReuseOwn(t *testing.T) {
 	now := time.Now().Unix()
 	if err := s.Create(&store.SandboxRecord{
 		ID: sid, Status: "running", CreatedAt: now, LastActiveAt: now,
-		TenantID: tenant.Tenant.ID, RunnerHTTPBase: "http://127.0.0.1:9",
-		Kind: store.KindGeneral,
+		TenantID: tenant.Tenant.ID,
+		Kind:     store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("seed sandbox: %v", err)
 	}
@@ -161,8 +160,8 @@ func TestCreateSandboxClientIDReuseAtQuota(t *testing.T) {
 	now := time.Now().Unix()
 	if err := s.Create(&store.SandboxRecord{
 		ID: sid, Status: "running", CreatedAt: now, LastActiveAt: now,
-		TenantID: tenant.Tenant.ID, RunnerHTTPBase: "http://127.0.0.1:9",
-		Kind: store.KindGeneral,
+		TenantID: tenant.Tenant.ID,
+		Kind:     store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("seed sandbox: %v", err)
 	}
@@ -186,7 +185,7 @@ func TestCreateSandboxQuotaExceeded(t *testing.T) {
 		t.Fatalf("seed sandbox: %v", err)
 	}
 
-	// Quota is checked before runner pick, so this returns 403 without runners.
+	// Quota is checked before the runner create, so this returns 403 without a ready runner.
 	rr := postCreateSandbox(t, router, tenant.Key.APIKey, "")
 	if rr.Code != http.StatusForbidden {
 		t.Fatalf("create at quota: expected %d, got %d body=%s", http.StatusForbidden, rr.Code, rr.Body.String())
@@ -224,12 +223,9 @@ func newIdleTestGatewayPods(t *testing.T, adminKey string, fake *fakeSandboxCont
 	cfg.MaxFileBytes = 1024
 	cfg.DefaultMaxSandboxes = 50
 
-	reg := registry.New(45 * time.Second)
-	reg.Upsert("runner-1", "https://127.0.0.1:9", "127.0.0.1:1", true, false, 10, 0, 0)
-
 	routers := make([]http.Handler, pods)
 	for i := range routers {
-		routers[i], err = NewGatewayRouter(s, cfg, reg, fake, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+		routers[i], err = NewGatewayRouter(s, cfg, fake, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 		if err != nil {
 			t.Fatalf("create gateway router: %v", err)
 		}
@@ -426,14 +422,12 @@ func TestCreateSandboxCountsUnclearSaveAsSaved(t *testing.T) {
 			if err := s.CreateTenant(&store.Tenant{ID: tenantID, Name: "t", MaxSandboxes: 2}); err != nil {
 				t.Fatalf("create tenant: %v", err)
 			}
-			reg := registry.New(45 * time.Second)
-			reg.Upsert("runner-1", "https://127.0.0.1:9", "127.0.0.1:1", true, false, 10, 0, 0)
 			q := newTenantQuota(countTenantSandboxes(s))
 			// Keeps the tenant's entry, and so its counts, after the create.
 			hold, _, _ := q.reserve(tenantID, 2)
 			defer hold(false)
 
-			h := handleCreateSandbox(createErrStore{SandboxStore: s, save: tc.save, err: tc.err}, s, reg, &fakeSandboxControl{}, idleSweepConfig(), metrics.NewAPIRecorder(false), q)
+			h := handleCreateSandbox(createErrStore{SandboxStore: s, save: tc.save, err: tc.err}, s, &fakeSandboxControl{}, idleSweepConfig(), metrics.NewAPIRecorder(false), q)
 			req := httptest.NewRequest(http.MethodPost, "/sandboxes", nil)
 			req = req.WithContext(withAuthIdentity(req.Context(), authIdentity{Role: roleTenant, TenantID: tenantID}))
 			rr := httptest.NewRecorder()
@@ -856,10 +850,20 @@ func TestCreateSandboxRunnerAtCapacity(t *testing.T) {
 	assertNothingStored(t, s)
 }
 
-// Only a capacity refusal tells the client that nothing was created. Any
-// other runner error is a 500.
+// A runner that is not ready creates nothing, so the client gets the same
+// answer as for a runner at capacity.
+func TestCreateSandboxRunnerNotReady(t *testing.T) {
+	notReady := &fakeSandboxControl{createErr: fmt.Errorf("%w: probe failed", runnerruntime.ErrRuntimeNotReady)}
+	router, s, _ := newIdleTestGateway(t, "admin-key", notReady)
+
+	assertNoCapacity(t, postCreateSandbox(t, router, "admin-key", ""))
+	assertNothingStored(t, s)
+}
+
+// Only a refusal tells the client that nothing was created. Any other runner
+// error is a 500.
 func TestCreateSandboxRunnerErrorIsNotACapacityRefusal(t *testing.T) {
-	for _, createErr := range []error{errors.New("boom"), context.DeadlineExceeded, runnerruntime.ErrRuntimeNotReady} {
+	for _, createErr := range []error{errors.New("boom"), context.DeadlineExceeded} {
 		t.Run(createErr.Error(), func(t *testing.T) {
 			failing := &fakeSandboxControl{createErr: createErr}
 			router, s, _ := newIdleTestGateway(t, "admin-key", failing)

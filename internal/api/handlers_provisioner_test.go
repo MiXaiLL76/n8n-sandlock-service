@@ -7,10 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 )
@@ -34,7 +32,7 @@ func newProvisionerGateway(t *testing.T) (http.Handler, store.SandboxStore) {
 		ProvisionerKeys:     map[string]struct{}{provKey: {}},
 		MaxFileBytes:        1024,
 		DefaultMaxSandboxes: provMaxDflt,
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	}, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -250,8 +248,8 @@ func TestProvisionerDeniedRoutes(t *testing.T) {
 	sandboxID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	if err := s.Create(&store.SandboxRecord{
 		ID: sandboxID, Status: "running", CreatedAt: 1, LastActiveAt: 1,
-		TenantID: tenantID, RunnerHTTPBase: "https://runner.invalid",
-		Kind: store.KindGeneral,
+		TenantID: tenantID,
+		Kind:     store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
@@ -327,7 +325,7 @@ func TestSandboxHandlersRejectUnknownRoleWithoutMiddleware(t *testing.T) {
 
 	for name, h := range map[string]http.Handler{
 		"list":   handleListSandboxes(s),
-		"create": handleCreateSandbox(s, s, registry.New(45*time.Second), &fakeSandboxControl{}, cfg, metrics.NewAPIRecorder(false), newTenantQuota(countTenantSandboxes(s))),
+		"create": handleCreateSandbox(s, s, &fakeSandboxControl{}, cfg, metrics.NewAPIRecorder(false), newTenantQuota(countTenantSandboxes(s))),
 	} {
 		method := http.MethodGet
 		if name == "create" {

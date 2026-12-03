@@ -23,7 +23,6 @@ type codeProxyRoute struct {
 }
 
 // codeSandboxProxyHandler proxies code sandbox routes to the sandbox's runner.
-// It has no cordon check; docs/architecture.md tells why.
 func codeSandboxProxyHandler(s codeSandboxStore, cfg *config.APIConfig, transport http.RoundTripper, activity *ActivityRecorder) func(codeProxyRoute) http.HandlerFunc {
 	return func(route codeProxyRoute) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -53,12 +52,8 @@ func codeSandboxProxyHandler(s codeSandboxStore, cfg *config.APIConfig, transpor
 			}
 
 			fields := obs.FieldsFrom(r.Context())
-			fields.Add("sandbox_id", id, "runner_id", rec.RunnerID)
+			fields.Add("sandbox_id", id)
 
-			u, ok := runnerTarget(w, rec)
-			if !ok {
-				return
-			}
 			// A refusal from the runner reaches the client while the client is
 			// still uploading.
 			early := sandboxproxy.StartEarlyReply(w, r)
@@ -71,7 +66,7 @@ func codeSandboxProxyHandler(s codeSandboxStore, cfg *config.APIConfig, transpor
 			runnerURL.RawPath = ""
 			out.URL = &runnerURL
 
-			proxy := newRunnerReverseProxy(u, transport, runnerResponseHook(s, activity, rec, fields))
+			proxy := newRunnerReverseProxy(transport, runnerResponseHook(s, activity, rec, fields))
 			modifyResponse, errorHandler := proxy.ModifyResponse, proxy.ErrorHandler
 			proxy.ModifyResponse = func(resp *http.Response) error {
 				if resp.StatusCode >= 300 {

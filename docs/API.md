@@ -6,11 +6,10 @@ Every limit — requests in progress, quotas, sizes, timeouts, idle windows — 
 
 ### API keys and tenants
 
-There are four key classes:
+There are three key classes:
 
 - `SANDBOX_API_KEYS` are admin keys. An admin key can create/list/delete any sandbox, manage tenants and mint tenant API keys via the admin API.
 - `SANDBOX_API_PROVISIONER_KEYS` are provisioner keys: `POST /admin/tenants`, `PATCH /admin/tenants/{id}` and `DELETE /admin/tenants/{id}` only, `403` everywhere else. Why the class exists and what it does not protect: [security-model.md](security-model.md#provisioner-keys).
-- `SANDBOX_API_SCALER_KEYS` are scaler keys: `GET /admin/runners` and `PUT`/`DELETE /admin/runners/{id}/cordon` only, `403` on every other path ([security-model.md](security-model.md#scaler-keys)).
 - Tenant keys are minted by an admin (or returned when a tenant is created). A tenant key may only create sandboxes for that tenant and may only list/get/delete/proxy its own sandboxes. Self-hosted operators can ignore tenant APIs entirely and keep using the admin key.
 
 Tenant keys are returned in plaintext once on create; only a hash is stored. Each API replica remembers a tenant key lookup for `SANDBOX_API_KEY_CACHE_TTL` (default `15s`), so a revoked key, or the key of a deleted tenant, can still be accepted by other replicas for up to that long.
@@ -91,7 +90,7 @@ What the client loses:
 
 An ordinary wake from an idle stop stays transparent: no `409`, no header. On the Sysbox runtime that wake costs the same three things, because a stopped container is started again rather than resumed; on Firecracker an idle stop snapshots the paused guest, so memory does survive it. The `409` is not what tells them apart — `status` is. An idle stop sets `status` to `stopped`, so a client can see it in `GET /sandboxes/{id}` and know what it lost, whereas a crash leaves `status` at `running`. The `409` exists for the case that has no other signal. An ephemeral sandbox never reaches `stopped`; it is deleted instead (see `ephemeral` under `POST /sandboxes`).
 
-**404** `sandbox not found` — Unknown id, the sandbox is past its idle delete-after wake window (`SANDBOX_API_IDLE_DELETE_AFTER`, default `24h`; the idle-stop window for an ephemeral sandbox, see `POST /sandboxes`), the sandbox was stopped on a [cordoned](#put-adminrunnersidcordon--delete-adminrunnersidcordon) runner and the request would have woken it, or the runner no longer tracks the sandbox (delete or runner restart). On exec/file proxy routes, when the runner signals sandbox gone (`X-Sandbox-Gone: 1`), the API removes the store row so subsequent `GET /sandboxes/{id}` also returns 404. Other runner **404** responses (for example `execution not found` or missing file paths) do **not** delete the sandbox. Exec and file routes may return **503** or **502** from the runner after the API successfully reaches the runner; the API may return **503** `runner unavailable` before the runner is contacted.
+**404** `sandbox not found` — Unknown id, the sandbox is past its idle delete-after wake window (`SANDBOX_API_IDLE_DELETE_AFTER`, default `24h`; the idle-stop window for an ephemeral sandbox, see `POST /sandboxes`), or the runner no longer tracks the sandbox. On exec/file proxy routes, when the runner signals sandbox gone (`X-Sandbox-Gone: 1`), the API removes the store row so subsequent `GET /sandboxes/{id}` also returns 404. Other runner **404** responses (for example `execution not found` or missing file paths) do **not** delete the sandbox. Exec and file routes may return **503** or **502** from the runner after the API successfully reaches the runner; the API may return **503** `runner unavailable` before the runner is contacted.
 
 ---
 
@@ -125,10 +124,8 @@ Metric families include:
 
 - `sandbox_http_requests_total{role,route,method,status}` — request counter; `route` is the matched route pattern (e.g. `/sandboxes/{id}`), not the raw path.
 - `sandbox_http_request_duration_seconds{role,route,method}` — request latency histogram.
-- `sandbox_sandbox_operations_total{role="api",operation,result}` — sandbox lifecycle ops (`create`, `delete`, `cordon_delete`).
-- `sandbox_create_placements_total{role="api",result}` — how each create found a runner that did not refuse it for capacity: `first_choice`, or `retried` after a refusal; or found none: `exhausted` (every runner tried refused) or `no_runner` (none eligible). Whether the create then succeeded is in `sandbox_sandbox_operations_total`.
+- `sandbox_sandbox_operations_total{role="api",operation,result}` — sandbox lifecycle ops (`create`, `delete`).
 - `sandbox_sandboxes_active{role="api"}` — current sandbox count from the store.
-- `sandbox_runners_registered{role="api"}` — runners registered with the API.
 - `go_*` and `process_*` — Go runtime and process collectors.
 
 **Response:** `200 OK` with `Content-Type: text/plain; version=0.0.4`.
@@ -201,9 +198,9 @@ Create a sandbox. With no request body, the service generates a UUID. Callers ma
 
 If that ID still belongs to the caller and is within its idle-delete window, the existing sandbox is returned, or `409` if the request names an `egress` that differs from that of the sandbox. If it has passed the window, the stale sandbox is deleted before the ID is reused. If the ID belongs to another tenant (or to admin when the caller is a tenant), the request fails with `409`.
 
-Disconnecting before the response does not cancel a create a runner has accepted: if it succeeds, the sandbox is still created and tracked, and can be found by listing or by repeating the request with the same `id`. A disconnect after a runner refused it (below) ends the create with nothing created.
+Disconnecting before the response does not cancel a create the runner has accepted: if it succeeds, the sandbox is still created and tracked, and can be found by listing or by repeating the request with the same `id`.
 
-The sandbox goes to the eligible runner with the lowest reported `capacity_used`. A full runner refuses before creating anything, and the API tries the next one: up to three runners, none started more than 5 seconds after the first. Any other runner error ends the create with `500`. When every runner tried refuses, the answer is:
+A runner that holds `SANDBOX_RUNNER_CAPACITY_TOTAL` sandboxes refuses before creating anything. Any other runner error ends the create with `500`. The answer to a refusal is:
 
 ```
 HTTP/1.1 503 Service Unavailable
@@ -212,7 +209,7 @@ Retry-After: 1
 {"error":"sandbox runners are at capacity","code":503,"reason":"no_capacity"}
 ```
 
-When no runner is eligible, it is the same except for `error`: `no sandbox runners are registered or available`. Either way nothing was created, so the request is safe to repeat even without an `id`. Match on `reason`.
+When the runner cannot start sandboxes, it is the same except for `error`: `no sandbox runners are registered or available`. Either way nothing was created, so the request is safe to repeat even without an `id`. Match on `reason`.
 
 **Request body fields** (all optional):
 
@@ -248,7 +245,7 @@ Resource limits (memory, CPU, process count) are configured on the runner via en
 }
 ```
 
-**Errors:** `400` invalid request body, supplied id or `egress` value, `403` tenant sandbox quota exceeded (when creates on other API pods filled it first, the runner create is rolled back), `409` if the supplied id is owned by another tenant/admin, exists with a different `egress` than requested, or the tenant was deleted before the sandbox row could be stored (runner create is rolled back), `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` stale sandbox cleanup failed, `503` `no_capacity`: no runner is eligible or has room (see above)
+**Errors:** `400` invalid request body, supplied id or `egress` value, `403` tenant sandbox quota exceeded (when creates on other API pods filled it first, the runner create is rolled back), `409` if the supplied id is owned by another tenant/admin, exists with a different `egress` than requested, or the tenant was deleted before the sandbox row could be stored (runner create is rolled back), `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` stale sandbox cleanup failed, `503` `no_capacity`: the runner is at capacity or cannot start sandboxes (see above)
 
 **Examples:**
 
@@ -850,7 +847,7 @@ curl "http://localhost:8080/sandboxes/550e8400-e29b-41d4-a716-446655440000/stat?
 
 ## Code sandboxes
 
-Sandboxes for the code execution. Admin and tenant keys; provisioner and scaler keys get `403`, and a missing or unknown key gets `401`. With an admin key the sandbox is owned by `__admin__`, a single tenant for all admin keys.
+Sandboxes for the code execution. Admin and tenant keys; provisioner keys get `403`, and a missing or unknown key gets `401`. With an admin key the sandbox is owned by `__admin__`, a single tenant for all admin keys.
 
 The `/sandboxes` routes do not serve code sandboxes: they answer `404` for a code sandbox's id, leave code sandboxes out of `GET /sandboxes`, and `POST /sandboxes` answers `409` for an id a code sandbox has.
 
@@ -885,7 +882,7 @@ Runners create code sandboxes only when `SANDBOX_RUNNER_CODE_SANDBOXES_ENABLED` 
 
 A create for a name that already has a current sandbox returns that sandbox with `200` if the settings are equal. If any setting differs, it returns `409` with reason `sandbox_settings_mismatch`. Concurrent creates of one name get the same sandbox. If two API replicas create it at the same time, the one saved second is deleted from its runner. A sandbox past its idle window is deleted, and the name gets a new sandbox.
 
-With a tenant key, the sandbox counts toward the tenant's `max_sandboxes` quota. Placement and the `503` `no_capacity` answer work as for `POST /sandboxes`.
+With a tenant key, the sandbox counts toward the tenant's `max_sandboxes` quota. The `503` `no_capacity` answer works as for `POST /sandboxes`.
 
 **Response:** `201 Created` for a new sandbox, `200 OK` for the current sandbox of the name
 
@@ -898,7 +895,7 @@ With a tenant key, the sandbox counts toward the tenant's `max_sandboxes` quota.
 }
 ```
 
-**Errors:** `400` invalid request body, or `memoryMb` outside the range the runner allows, `401` missing or unknown API key, `403` provisioner or scaler key, or tenant sandbox quota exceeded, `409` `sandbox_settings_mismatch` or tenant deleted, `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` the runner does not support code sandboxes, or deleting a sandbox past its idle window failed, `503` `no_capacity`, the runner is not ready for code sandboxes (retry), or the name moved to another sandbox during the create (retry)
+**Errors:** `400` invalid request body, or `memoryMb` outside the range the runner allows, `401` missing or unknown API key, `403` provisioner key, or tenant sandbox quota exceeded, `409` `sandbox_settings_mismatch` or tenant deleted, `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` the runner does not support code sandboxes, or deleting a sandbox past its idle window failed, `503` `no_capacity`, the runner is not ready for code sandboxes (retry), or the name moved to another sandbox during the create (retry)
 
 **Example:**
 
@@ -919,7 +916,7 @@ Closing the stream before the terminal event cancels the task, like [`DELETE`](#
 
 By default, the input files can be at most 64 MiB in total ([limits](limits.md)). The body must arrive in 30 s ([time limits](limits.md#time-limits-on-requests)). An open request counts toward the [in-progress limits](#http-429--too-many-requests-in-progress) and keeps the sandbox active.
 
-**Errors:** `400` invalid id or body too large, `401` missing or unknown API key, `403` provisioner or scaler key, `404` no code sandbox with this id for the caller, or the sandbox was idle too long, `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` no runner for the sandbox, `503` runner or daemon not available. The daemon sends all other statuses. Over HTTP/1, an error can arrive before the upload ends. The service then closes the connection.
+**Errors:** `400` invalid id or body too large, `401` missing or unknown API key, `403` provisioner key, `404` no code sandbox with this id for the caller, or the sandbox was idle too long, `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` no runner for the sandbox, `503` runner or daemon not available. The daemon sends all other statuses. Over HTTP/1, an error can arrive before the upload ends. The service then closes the connection.
 
 **Example:**
 
@@ -942,7 +939,7 @@ This route does not wake a stopped sandbox. A stopped sandbox has no running tas
 
 **Response:** `202 Accepted` when the cancel is requested. The response does not wait for the task to stop.
 
-**Errors:** `400` invalid id, `401` missing or unknown API key, `403` provisioner or scaler key, `404` no code sandbox with this id for the caller, or no running task with this id (body `{"code":"not_found","message":"task not running"}`), `429` too many `DELETE`s in progress, `502` no runner for the sandbox, `503` runner or daemon not available.
+**Errors:** `400` invalid id, `401` missing or unknown API key, `403` provisioner key, `404` no code sandbox with this id for the caller, or no running task with this id (body `{"code":"not_found","message":"task not running"}`), `429` too many `DELETE`s in progress, `502` no runner for the sandbox, `503` runner or daemon not available.
 
 **Example:**
 
@@ -957,7 +954,7 @@ Delete a code sandbox. This stops all its tasks. When the response of an open ta
 
 **Response:** `204 No Content`
 
-**Errors:** `400` invalid id, `401` missing or unknown API key, `403` provisioner or scaler key, `404` no code sandbox with this id for the caller, `502` the runner did not delete the sandbox (the sandbox stays, retry)
+**Errors:** `400` invalid id, `401` missing or unknown API key, `403` provisioner key, `404` no code sandbox with this id for the caller, `502` the runner did not delete the sandbox (the sandbox stays, retry)
 
 **Example:**
 
@@ -972,7 +969,7 @@ Delete all code sandboxes of a name in the caller's tenant: the current sandbox 
 
 **Response:** `204 No Content`
 
-**Errors:** `400` invalid name, `401` missing or unknown API key, `403` provisioner or scaler key, `404` no code sandbox with this name for the caller, `502` the runner did not delete one or more sandboxes (the service tries all of them; the ones not deleted stay, retry)
+**Errors:** `400` invalid name, `401` missing or unknown API key, `403` provisioner key, `404` no code sandbox with this name for the caller, `502` the runner did not delete one or more sandboxes (the service tries all of them; the ones not deleted stay, retry)
 
 **Example:**
 
@@ -985,7 +982,7 @@ curl -X DELETE http://localhost:8080/code/sandboxes/names/scope-1 \
 
 ## Admin: tenants and API keys
 
-All `/admin/*` routes require an admin API key (`SANDBOX_API_KEYS`) unless marked "Admin or provisioner" or "Admin or scaler". Any other key receives `403`.
+All `/admin/*` routes require an admin API key (`SANDBOX_API_KEYS`) unless marked "Admin or provisioner". Any other key receives `403`.
 
 ### GET /admin/tenants
 
@@ -1125,73 +1122,3 @@ Admin only. Mint an additional API key for the tenant. Returns plaintext `api_ke
 ### DELETE /admin/tenants/{id}/keys/{keyId}
 
 Admin only. Revoke an API key (`204`). The API replica that handles the revoke rejects the key from the next request on; other replicas may still accept it for up to `SANDBOX_API_KEY_CACHE_TTL` (default `15s`). Exec streams that are already open keep running.
-
----
-
-## Admin: runners
-
-### GET /admin/runners
-
-Admin or scaler. Lists every registered runner, ordered by `id`, with the capacity it last reported. Runners that stopped heartbeating stay in the list: the in-memory registry drops a runner when it disconnects, the Postgres registry never does. Filter on `healthy` and `last_seen` to keep the live ones. Runner addresses are not returned.
-
-`cordoned` is `true` while the runner is [cordoned](#put-adminrunnersidcordon--delete-adminrunnersidcordon).
-
-**Response:** `200 OK`
-
-```json
-{
-  "runners": [
-    {
-      "id": "runner-1",
-      "healthy": true,
-      "cordoned": false,
-      "capacity_total": 20,
-      "capacity_used": 7,
-      "capacity_stopped": 2,
-      "last_seen": 1700000000
-    }
-  ]
-}
-```
-
-`last_seen` is the Unix time in seconds of the runner's last heartbeat. `runners` is `[]` when none are registered.
-
-**Errors:** `403` provisioner or tenant key, `500` registry read failed
-
-**Example:**
-
-```bash
-curl http://localhost:8080/admin/runners -H "X-Api-Key: SCALER_KEY"
-```
-
-### PUT /admin/runners/{id}/cordon · DELETE /admin/runners/{id}/cordon
-
-Admin or scaler. `PUT` cordons the runner: it gets no new sandboxes and keeps serving its running ones. A request that would wake one of its sandboxes whose `status` is `stopped` deletes the sandbox and gets `404 sandbox not found` instead, so the client creates it again on another runner. If the runner can't be reached, the API removes only its own record and still answers `404`; a runner that is in fact still up keeps the sandbox until it restarts. A runner that has sent no heartbeat within `SANDBOX_API_RUNNER_HEARTBEAT_GRACE` gets 5 s to answer. The in-memory registry forgets a runner's cordon when the runner disconnects. If the runner answers but the delete fails, the request gets `503` and the sandbox stays, so a retry tries again. A stopped sandbox that gets no such request stays until the idle sweeper deletes it or the runner is reimaged or removed. `DELETE` uncordons the runner, which restores wakes. Both are idempotent. A runner restart clears the cordon.
-
-**Response:** `200 OK`
-
-```json
-{"id": "runner-1", "cordoned": true}
-```
-
-**Errors:** `403` provisioner or tenant key, `404` unknown runner, `503` the runner has stopped heartbeating
-
-**Example:**
-
-```bash
-curl -X PUT http://localhost:8080/admin/runners/runner-1/cordon -H "X-Api-Key: SCALER_KEY"
-```
-
----
-
-## Admin: capacity scaler
-
-### GET /admin/scaler
-
-Admin only. Forwards to `SANDBOX_API_SCALER_URL`'s `/policy` endpoint; on success, relays the response body unchanged and copies `Content-Type` when present. The scaler itself is operated privately, outside this repository.
-
-The scaler authenticates its own callers, so send its bearer token in the `Authorization` header; the API forwards that header as is. The admin key in `X-Api-Key` is not forwarded.
-
-- `SANDBOX_API_SCALER_URL` unset → `503 {"error": "scaler not configured", "code": 503}`.
-- Set but the scaler is down, times out (5s), redirects, answers anything other than `200` (including `401` for a missing or wrong token), or returns a body over 1 MiB → `503 {"error": "scaler unavailable", "code": 503}`.
-- Set and reachable → `200` with the scaler's response body, unchanged.

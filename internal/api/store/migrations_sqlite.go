@@ -21,12 +21,6 @@ const sqliteAddDaemonPortCol = `ALTER TABLE sandboxes ADD COLUMN daemon_port INT
 
 const sqliteDropContainerIDCol = `ALTER TABLE sandboxes DROP COLUMN container_id`
 
-const sqliteAddRunnerIDCol = `ALTER TABLE sandboxes ADD COLUMN runner_id TEXT DEFAULT ''`
-
-const sqliteAddRunnerHTTPBaseURLCol = `ALTER TABLE sandboxes ADD COLUMN runner_http_base_url TEXT DEFAULT ''`
-
-const sqliteAddRunnerControlGRPCAddrCol = `ALTER TABLE sandboxes ADD COLUMN runner_control_grpc_addr TEXT DEFAULT ''`
-
 const sqliteAddTenantIDCol = `ALTER TABLE sandboxes ADD COLUMN tenant_id TEXT NOT NULL DEFAULT '__admin__'`
 
 const sqliteAddEphemeralCol = `ALTER TABLE sandboxes ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0`
@@ -76,5 +70,6 @@ CREATE INDEX IF NOT EXISTS sandboxes_tenant_idx ON sandboxes (tenant_id);
 `
 
 // A database from before the removal of volumes has this table. Its sandboxes
-// table also keeps a volumes column, which has a default and is not read.
+// table also keeps the columns volumes, runner_id, runner_http_base_url and
+// runner_control_grpc_addr. They have defaults and are not read or written.
 const sqliteDropSharedVolumes = `DROP TABLE IF EXISTS shared_volumes`

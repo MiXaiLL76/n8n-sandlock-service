@@ -34,22 +34,6 @@ const (
 	// ensure_running because it does different work — a cold boot instead of a
 	// snapshot restore — and mixing the two would hide both in one percentile.
 	OpRecover = "recover"
-	// OpCordonDelete is the API deleting a stopped sandbox on a cordoned runner,
-	// on the request that would have woken it.
-	OpCordonDelete = "cordon_delete"
-)
-
-// Placement label values used with ObservePlacement: how a create found a runner.
-const (
-	// PlacementFirstChoice is a create the first runner picked did not refuse.
-	PlacementFirstChoice = "first_choice"
-	// PlacementRetried is a create placed on another runner after a refusal.
-	// Counted apart so a fleet that is full but still placing creates shows up.
-	PlacementRetried = "retried"
-	// PlacementExhausted is a create every runner tried refused.
-	PlacementExhausted = "exhausted"
-	// PlacementNoRunner is a create for which no runner was eligible at all.
-	PlacementNoRunner = "no_runner"
 )
 
 // Limit label values used with ObserveRequestLimited.
@@ -144,7 +128,6 @@ type APIRecorder struct {
 	httpInflight prometheus.Gauge
 	httpLimited  *prometheus.CounterVec
 	sandboxOps   *prometheus.CounterVec
-	placements   *prometheus.CounterVec
 }
 
 // NewAPIRecorder builds the API recorder. If enabled is false, the returned
@@ -164,16 +147,7 @@ func NewAPIRecorder(enabled bool) *APIRecorder {
 		},
 		[]string{"operation", "result"},
 	)
-	placements := prometheus.NewCounterVec(
-		prometheus.CounterOpts{
-			Namespace:   Namespace,
-			Name:        "create_placements_total",
-			Help:        "Sandbox creates by how they found a runner: first_choice, retried after a refusal, exhausted, or no_runner.",
-			ConstLabels: prometheus.Labels{"role": RoleAPI},
-		},
-		[]string{"result"},
-	)
-	reg.MustRegister(sandboxOps, placements)
+	reg.MustRegister(sandboxOps)
 	return &APIRecorder{
 		reg:          reg,
 		httpRequests: httpReq,
@@ -181,7 +155,6 @@ func NewAPIRecorder(enabled bool) *APIRecorder {
 		httpInflight: buildInflightGauge(reg, RoleAPI),
 		httpLimited:  buildLimitMetrics(reg, RoleAPI),
 		sandboxOps:   sandboxOps,
-		placements:   placements,
 	}
 }
 
@@ -225,24 +198,6 @@ func (r *APIRecorder) SandboxOpCount(operation string, success bool) float64 {
 	return testutil.ToFloat64(r.sandboxOps.WithLabelValues(operation, resultLabel(success)))
 }
 
-// ObservePlacement records how a create found a runner (PlacementFirstChoice,
-// PlacementRetried, PlacementExhausted, PlacementNoRunner).
-func (r *APIRecorder) ObservePlacement(result string) {
-	if r.reg == nil {
-		return
-	}
-	r.placements.WithLabelValues(result).Inc()
-}
-
-// PlacementCount returns the counter value for creates with the given placement
-// result. Intended for tests in other packages.
-func (r *APIRecorder) PlacementCount(result string) float64 {
-	if r.reg == nil {
-		return 0
-	}
-	return testutil.ToFloat64(r.placements.WithLabelValues(result))
-}
-
 // ObserveRequestLimited records a request turned away by the given limit
 // (LimitTenant).
 func (r *APIRecorder) ObserveRequestLimited(limit string) {
@@ -272,23 +227,6 @@ func (r *APIRecorder) SetActiveSandboxes(f func() float64) {
 			Namespace:   Namespace,
 			Name:        "sandboxes_active",
 			Help:        "Current number of sandboxes tracked by the API store.",
-			ConstLabels: prometheus.Labels{"role": RoleAPI},
-		},
-		f,
-	))
-}
-
-// SetRunnersRegistered registers a scrape-time gauge that calls f to read the
-// current count of registered runners.
-func (r *APIRecorder) SetRunnersRegistered(f func() float64) {
-	if r.reg == nil {
-		return
-	}
-	r.reg.MustRegister(prometheus.NewGaugeFunc(
-		prometheus.GaugeOpts{
-			Namespace:   Namespace,
-			Name:        "runners_registered",
-			Help:        "Current number of runners registered with the API.",
 			ConstLabels: prometheus.Labels{"role": RoleAPI},
 		},
 		f,
@@ -499,23 +437,6 @@ func (r *RunnerRecorder) SetStoppedContainers(f func() float64) {
 			Namespace:   Namespace,
 			Name:        "containers_stopped",
 			Help:        "Current number of managed stopped sandboxes not occupying a concurrent slot.",
-			ConstLabels: prometheus.Labels{"role": RoleRunner},
-		},
-		f,
-	))
-}
-
-// SetCordoned registers a scrape-time gauge that calls f to read whether the
-// runner is cordoned (1) or not (0).
-func (r *RunnerRecorder) SetCordoned(f func() float64) {
-	if r == nil || r.reg == nil {
-		return
-	}
-	r.reg.MustRegister(prometheus.NewGaugeFunc(
-		prometheus.GaugeOpts{
-			Namespace:   Namespace,
-			Name:        "runner_cordoned",
-			Help:        "1 while an operator has cordoned the runner from new creates, 0 otherwise.",
 			ConstLabels: prometheus.Labels{"role": RoleRunner},
 		},
 		f,

@@ -23,6 +23,4 @@ type SandboxControl interface {
 	// DeleteSandbox removes the sandbox. A sandbox that the runner does not
 	// know is not an error.
 	DeleteSandbox(ctx context.Context, sandboxID string) error
-	// SetCordon cordons or uncordons the runner.
-	SetCordon(cordoned bool)
 }

@@ -228,9 +228,9 @@ func TestEgressMigrationBackfillsPublic(t *testing.T) {
 	}
 }
 
-// A database from before the removal of volumes opens, and its sandboxes can
-// be read and created.
-func TestOpensDatabaseWithVolumesSchema(t *testing.T) {
+// A database from before the removal of volumes and of the runner columns
+// opens, and its sandboxes can be read and created.
+func TestOpensDatabaseWithRemovedSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "api.db")
 	s, err := New(path)
 	if err != nil {
@@ -238,11 +238,16 @@ func TestOpensDatabaseWithVolumesSchema(t *testing.T) {
 	}
 	for _, statement := range []string{
 		`ALTER TABLE sandboxes ADD COLUMN volumes TEXT NOT NULL DEFAULT '' CHECK (volumes = '' OR (json_valid(volumes) AND json_type(volumes) = 'array'))`,
+		`ALTER TABLE sandboxes ADD COLUMN runner_id TEXT DEFAULT ''`,
+		`ALTER TABLE sandboxes ADD COLUMN runner_http_base_url TEXT DEFAULT ''`,
+		`ALTER TABLE sandboxes ADD COLUMN runner_control_grpc_addr TEXT DEFAULT ''`,
 		`CREATE TABLE shared_volumes (id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, state TEXT NOT NULL)`,
 		`CREATE INDEX shared_volumes_state_idx ON shared_volumes (state)`,
 		`INSERT INTO shared_volumes (id, sha256, state) VALUES ('a', 'b', 'ready')`,
-		`INSERT INTO sandboxes (id, status, created_at, last_active_at, rootfs_path, socket_path, container_ip, volumes)
-			VALUES ('legacy', 'running', 1, 2, '', '', '', '[{"name":"a","mount_path":"/mnt/a"}]')`,
+		`INSERT INTO sandboxes (id, status, created_at, last_active_at, rootfs_path, socket_path, container_ip, volumes,
+				runner_id, runner_http_base_url, runner_control_grpc_addr)
+			VALUES ('legacy', 'running', 1, 2, '', '', '', '[{"name":"a","mount_path":"/mnt/a"}]',
+				'runner-1', 'https://runner-1:8080', 'runner-1:9091')`,
 	} {
 		if _, err := s.db.Exec(statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
@@ -261,7 +266,7 @@ func TestOpensDatabaseWithVolumesSchema(t *testing.T) {
 		t.Fatalf("get legacy row: got=%v err=%v", got, err)
 	}
 	if err := s.Create(&SandboxRecord{ID: "new", Status: "running", Kind: KindGeneral}); err != nil {
-		t.Fatalf("create in a database with the volumes column: %v", err)
+		t.Fatalf("create in a database with the removed columns: %v", err)
 	}
 	var tables int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'shared_volumes'`).Scan(&tables); err != nil || tables != 0 {
@@ -498,7 +503,6 @@ func TestListForIdleReapDeleteAndStop(t *testing.T) {
 
 	old := int64(100)
 	recent := int64(500)
-	ctl := "runner:9091"
 
 	must := func(r *SandboxRecord) {
 		t.Helper()
@@ -508,23 +512,20 @@ func TestListForIdleReapDeleteAndStop(t *testing.T) {
 	}
 	must(&SandboxRecord{
 		ID: "a-run-old", Status: "running", CreatedAt: 1, LastActiveAt: old,
-		RunnerControlGRPCAddr: ctl, RunnerHTTPBase: "http://x",
 		Kind: KindGeneral,
 	})
 	must(&SandboxRecord{
 		ID: "b-stop-old", Status: "stopped", CreatedAt: 2, LastActiveAt: old,
-		RunnerControlGRPCAddr: ctl, RunnerHTTPBase: "http://x",
 		Kind: KindGeneral,
 	})
 	must(&SandboxRecord{
 		ID: "c-run-recent", Status: "running", CreatedAt: 3, LastActiveAt: recent,
-		RunnerControlGRPCAddr: ctl, RunnerHTTPBase: "http://x",
 		Kind: KindGeneral,
 	})
 	must(&SandboxRecord{
 		ID: "d-eph-old", Status: "running", CreatedAt: 4, LastActiveAt: old,
-		RunnerControlGRPCAddr: ctl, RunnerHTTPBase: "http://x", Ephemeral: true,
-		Kind: KindGeneral,
+		Ephemeral: true,
+		Kind:      KindGeneral,
 	})
 
 	cutoff := int64(200)

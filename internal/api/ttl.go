@@ -9,7 +9,6 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
@@ -32,7 +31,6 @@ func LogIdleSweepConfig(cfg *config.APIConfig) {
 		"idle_delete_safety_buffer", cfg.IdleDeleteSafetyBuffer.String(),
 		"activity_lag", activityLag(cfg).String(),
 		"max_response_activity", maxResponseActivity(cfg).String(),
-		"orphan_reap_buffer", orphanReapBuffer(cfg).String(),
 		"sweep_interval", cfg.IdleSweepInterval.String(),
 		"sweep_concurrency", sweepConcurrency(cfg))
 }
@@ -51,27 +49,12 @@ func formatIdleDur(d time.Duration) string {
 	return d.String()
 }
 
-func orphanReapBuffer(cfg *config.APIConfig) time.Duration {
-	if cfg == nil || cfg.OrphanReapBuffer <= 0 {
-		return 5 * time.Minute
-	}
-	return cfg.OrphanReapBuffer
+func logSandboxStopped(sandboxID, reason string) {
+	slog.Info("sandbox stopped", "sandbox_id", sandboxID, "reason", reason)
 }
 
-func logSandboxStopped(sandboxID, runnerID, reason string) {
-	args := []any{"sandbox_id", sandboxID, "reason", reason}
-	if runnerID != "" {
-		args = append(args, "runner_id", runnerID)
-	}
-	slog.Info("sandbox stopped", args...)
-}
-
-func logSandboxDeleted(sandboxID, runnerID, reason string) {
-	args := []any{"sandbox_id", sandboxID, "reason", reason}
-	if runnerID != "" {
-		args = append(args, "runner_id", runnerID)
-	}
-	slog.Info("sandbox deleted", args...)
+func logSandboxDeleted(sandboxID, reason string) {
+	slog.Info("sandbox deleted", "sandbox_id", sandboxID, "reason", reason)
 }
 
 // sweeperStore is the store of the idle sweeper.
@@ -85,7 +68,7 @@ type sweeperStore interface {
 }
 
 // StartIdleSweeper runs periodic stop/delete for idle sandboxes until ctx is done.
-func StartIdleSweeper(ctx context.Context, s sweeperStore, reg registry.RunnerRegistry, control SandboxControl, cfg *config.APIConfig) {
+func StartIdleSweeper(ctx context.Context, s sweeperStore, control SandboxControl, cfg *config.APIConfig) {
 	if cfg.IdleStopAfter <= 0 && cfg.IdleDeleteAfter <= 0 {
 		return
 	}
@@ -101,28 +84,28 @@ func StartIdleSweeper(ctx context.Context, s sweeperStore, reg registry.RunnerRe
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				_ = sweepIdleSandboxes(ctx, s, reg, control, cfg, time.Now())
+				_ = sweepIdleSandboxes(ctx, s, control, cfg, time.Now())
 			}
 		}
 	}()
 }
 
 // sweepIdleSandboxes runs one pass of every sweep the config enables.
-func sweepIdleSandboxes(ctx context.Context, s sweeperStore, reg registry.RunnerRegistry, control SandboxControl, cfg *config.APIConfig, now time.Time) error {
+func sweepIdleSandboxes(ctx context.Context, s sweeperStore, control SandboxControl, cfg *config.APIConfig, now time.Time) error {
 	if cfg.IdleStopAfter > 0 {
-		sweepIdleStopSandboxes(ctx, s, reg, control, cfg, now)
+		sweepIdleStopSandboxes(ctx, s, control, cfg, now)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if cfg.IdleDeleteAfter > 0 {
-		sweepIdleDeleteSandboxes(ctx, s, reg, control, cfg, now)
+		sweepIdleDeleteSandboxes(ctx, s, control, cfg, now)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if ephemeralIdleWindow(cfg) > 0 {
-		sweepEphemeralSandboxes(ctx, s, reg, control, cfg, now)
+		sweepEphemeralSandboxes(ctx, s, control, cfg, now)
 	}
 	return nil
 }
@@ -135,21 +118,6 @@ func ephemeralIdleWindow(cfg *config.APIConfig) time.Duration {
 		return cfg.IdleStopAfter
 	}
 	return cfg.IdleDeleteAfter
-}
-
-func orphanReapDue(reg registry.RunnerRegistry, runnerID string, cfg *config.APIConfig, now time.Time) bool {
-	if runnerID == "" {
-		return false
-	}
-	return reg.GoneLongEnough(runnerID, orphanReapBuffer(cfg), now)
-}
-
-func reapOrphanSandbox(s sweeperStore, rec *store.SandboxRecord, runnerID string) {
-	if err := s.Delete(rec.ID); err != nil {
-		slog.Error("idle orphan reap store failed", "sandbox_id", rec.ID, "runner_id", runnerID, "err", err)
-		return
-	}
-	logSandboxDeleted(rec.ID, runnerID, "orphan")
 }
 
 func withLockedSandbox(ctx context.Context, s sweeperStore, id string, fn func(*store.SandboxRecord)) error {
@@ -226,11 +194,7 @@ func sweepConcurrently(ctx context.Context, s sweeperStore, cfg *config.APIConfi
 
 // deleteIdleSandbox deletes rec on the runner, then in the store. Callers hold
 // the sandbox lock. Any failure leaves the row in place so the next sweep retries.
-func deleteIdleSandbox(ctx context.Context, s sweeperStore, reg registry.RunnerRegistry, control SandboxControl, cfg *config.APIConfig, rec *store.SandboxRecord, now time.Time, reason string) (bool, error) {
-	if orphanReapDue(reg, rec.RunnerID, cfg, now) {
-		reapOrphanSandbox(s, rec, rec.RunnerID)
-		return true, nil
-	}
+func deleteIdleSandbox(ctx context.Context, s sweeperStore, control SandboxControl, rec *store.SandboxRecord, reason string) (bool, error) {
 	callCtx, cancel := context.WithTimeout(ctx, runnerLifecycleBudget)
 	err := control.DeleteSandbox(callCtx, rec.ID)
 	cancel()
@@ -244,7 +208,7 @@ func deleteIdleSandbox(ctx context.Context, s sweeperStore, reg registry.RunnerR
 		slog.Error("idle delete store failed", "sandbox_id", rec.ID, "reason", reason, "err", err)
 		return false, err
 	}
-	logSandboxDeleted(rec.ID, rec.RunnerID, reason)
+	logSandboxDeleted(rec.ID, reason)
 	return true, nil
 }
 
@@ -266,7 +230,7 @@ func deleteActivityLag(cfg *config.APIConfig) int64 {
 	return 2 * idleSeconds(activityLag(cfg))
 }
 
-func sweepIdleDeleteSandboxes(ctx context.Context, s sweeperStore, reg registry.RunnerRegistry, control SandboxControl, cfg *config.APIConfig, now time.Time) sweepStats {
+func sweepIdleDeleteSandboxes(ctx context.Context, s sweeperStore, control SandboxControl, cfg *config.APIConfig, now time.Time) sweepStats {
 	deleteCutoff := now.Unix() - idleSeconds(cfg.IdleDeleteAfter) - deleteActivityLag(cfg) - idleSeconds(cfg.IdleDeleteSafetyBuffer)
 
 	records, err := s.ListForIdleReapDelete(deleteCutoff)
@@ -279,7 +243,7 @@ func sweepIdleDeleteSandboxes(ctx context.Context, s sweeperStore, reg registry.
 		if rec.Status != "stopped" || rec.LastActiveAt > deleteCutoff {
 			return false, nil
 		}
-		return deleteIdleSandbox(ctx, s, reg, control, cfg, rec, now, "idle")
+		return deleteIdleSandbox(ctx, s, control, rec, "idle")
 	})
 }
 
@@ -287,7 +251,7 @@ func sweepIdleDeleteSandboxes(ctx context.Context, s sweeperStore, reg registry.
 // window, twice the activity lag and the safety buffer. The request path
 // already refuses them past the window and one lag, so the fence is up before
 // the irreversible delete.
-func sweepEphemeralSandboxes(ctx context.Context, s sweeperStore, reg registry.RunnerRegistry, control SandboxControl, cfg *config.APIConfig, now time.Time) sweepStats {
+func sweepEphemeralSandboxes(ctx context.Context, s sweeperStore, control SandboxControl, cfg *config.APIConfig, now time.Time) sweepStats {
 	cutoff := now.Unix() - idleSeconds(ephemeralIdleWindow(cfg)) - deleteActivityLag(cfg) - idleSeconds(cfg.IdleDeleteSafetyBuffer)
 
 	records, err := s.ListForIdleReapStop(cutoff, true)
@@ -300,11 +264,11 @@ func sweepEphemeralSandboxes(ctx context.Context, s sweeperStore, reg registry.R
 		if rec.Status != "running" || rec.LastActiveAt > cutoff {
 			return false, nil
 		}
-		return deleteIdleSandbox(ctx, s, reg, control, cfg, rec, now, "ephemeral")
+		return deleteIdleSandbox(ctx, s, control, rec, "ephemeral")
 	})
 }
 
-func sweepIdleStopSandboxes(ctx context.Context, s sweeperStore, reg registry.RunnerRegistry, control SandboxControl, cfg *config.APIConfig, now time.Time) sweepStats {
+func sweepIdleStopSandboxes(ctx context.Context, s sweeperStore, control SandboxControl, cfg *config.APIConfig, now time.Time) sweepStats {
 	stopCutoff := now.Unix() - idleSeconds(cfg.IdleStopAfter) - idleSeconds(activityLag(cfg))
 
 	records, err := s.ListForIdleReapStop(stopCutoff, false)
@@ -316,10 +280,6 @@ func sweepIdleStopSandboxes(ctx context.Context, s sweeperStore, reg registry.Ru
 	return sweepConcurrently(ctx, s, cfg, "stop", records, func(ctx context.Context, rec *store.SandboxRecord) (bool, error) {
 		if rec.Status != "running" || rec.LastActiveAt > stopCutoff {
 			return false, nil
-		}
-		if orphanReapDue(reg, rec.RunnerID, cfg, now) {
-			reapOrphanSandbox(s, rec, rec.RunnerID)
-			return true, nil
 		}
 		callCtx, cancel := context.WithTimeout(ctx, runnerLifecycleBudget)
 		err := control.StopSandbox(callCtx, rec.ID)
@@ -334,7 +294,7 @@ func sweepIdleStopSandboxes(ctx context.Context, s sweeperStore, reg registry.Ru
 			slog.Error("idle stop status update failed", "sandbox_id", rec.ID, "err", err)
 			return false, err
 		}
-		logSandboxStopped(rec.ID, rec.RunnerID, "idle")
+		logSandboxStopped(rec.ID, "idle")
 		return true, nil
 	})
 }

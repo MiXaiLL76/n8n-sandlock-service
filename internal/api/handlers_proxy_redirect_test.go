@@ -33,7 +33,7 @@ func TestSandboxProxyRefusesRunnerRedirect(t *testing.T) {
 	router, s, activity := newActivityTestGateway(t, "admin-key")
 	sid := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	if err := s.Create(&store.SandboxRecord{
-		ID: sid, Status: "running", CreatedAt: 1, LastActiveAt: 1, RunnerHTTPBase: runner.URL,
+		ID: sid, Status: "running", CreatedAt: 1, LastActiveAt: 1,
 		Kind: store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("create sandbox: %v", err)

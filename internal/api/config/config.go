@@ -17,14 +17,12 @@ import (
 )
 
 const (
-	defaultListenAddr       = ":8080"
-	defaultMaxFileBytes     = 10 * 1024 * 1024 // 10 MB
-	defaultHeartbeatGrace   = 45 * time.Second
-	defaultOrphanReapBuffer = 5 * time.Minute
-	defaultIdleStopAfter    = time.Hour
-	defaultIdleDeleteAfter  = 24 * time.Hour
-	defaultLogLevel         = slog.LevelInfo
-	defaultMaxSandboxes     = 50
+	defaultListenAddr      = ":8080"
+	defaultMaxFileBytes    = 10 * 1024 * 1024 // 10 MB
+	defaultIdleStopAfter   = time.Hour
+	defaultIdleDeleteAfter = 24 * time.Hour
+	defaultLogLevel        = slog.LevelInfo
+	defaultMaxSandboxes    = 50
 
 	defaultMaxInflightPerTenant = 512
 
@@ -51,9 +49,6 @@ type APIConfig struct {
 	// empty. See docs/security-model.md, "Provisioner keys".
 	ProvisionerKeys map[string]struct{}
 
-	// ScalerKeys is parsed from SANDBOX_API_SCALER_KEYS; may be empty.
-	ScalerKeys map[string]struct{}
-
 	// ListenAddr is the TCP address the API gateway listens on.
 	ListenAddr string
 
@@ -79,9 +74,6 @@ type APIConfig struct {
 	// SQLiteWAL opens the SQLite file in WAL mode with synchronous=NORMAL.
 	// Parsed from SANDBOX_API_SQLITE_WAL (default true).
 	SQLiteWAL bool
-
-	// HeartbeatGrace is how long after the last gRPC heartbeat a runner may still be chosen for placement.
-	HeartbeatGrace time.Duration
 
 	// EnableCORS enables CORS headers (allow all origins). Default false.
 	EnableCORS bool
@@ -117,9 +109,6 @@ type APIConfig struct {
 	IdleSweepInterval time.Duration
 	// IdleSweepConcurrency is how many runner calls one sweep keeps in flight (default 8).
 	IdleSweepConcurrency int
-	// OrphanReapBuffer is how long after a runner deregisters before the idle
-	// sweeper removes its orphaned sandbox rows from the store.
-	OrphanReapBuffer time.Duration
 	// ActivityWriteInterval is how often each API pod writes the
 	// last_active_at of the sandboxes it served, in one statement.
 	// last_active_at can trail the last request by twice this, so the stop
@@ -142,10 +131,6 @@ type APIConfig struct {
 	// LogLevel controls the minimum log severity.
 	// Parsed from SANDBOX_API_LOG_LEVEL (default info).
 	LogLevel slog.Level
-
-	// ScalerURL is the base URL of the externally-operated Runner Scaler.
-	// Empty disables GET /admin/scaler (it returns 503).
-	ScalerURL string
 }
 
 // LoadAPI reads API gateway configuration from environment variables.
@@ -158,8 +143,6 @@ func LoadAPI() (*APIConfig, error) {
 		MaxInflightPerTenant:  defaultMaxInflightPerTenant,
 		DataDir:               "/var/lib/n8n-sandbox-api",
 		SQLiteWAL:             true,
-		HeartbeatGrace:        defaultHeartbeatGrace,
-		OrphanReapBuffer:      defaultOrphanReapBuffer,
 		IdleStopAfter:         defaultIdleStopAfter,
 		IdleDeleteAfter:       defaultIdleDeleteAfter,
 		ActivityWriteInterval: DefaultActivityWriteInterval,
@@ -187,20 +170,11 @@ func LoadAPI() (*APIConfig, error) {
 	}
 
 	// A key in two sets would silently get the role checked first: admin,
-	// then provisioner, then scaler.
+	// then provisioner.
 	cfg.ProvisionerKeys = parseKeySet(envvar.Get("SANDBOX_API_PROVISIONER_KEYS"))
 	for k := range cfg.ProvisionerKeys {
 		if _, isAdmin := cfg.APIKeys[k]; isAdmin {
 			return nil, fmt.Errorf("SANDBOX_API_PROVISIONER_KEYS must not share a key with SANDBOX_API_KEYS")
-		}
-	}
-	cfg.ScalerKeys = parseKeySet(envvar.Get("SANDBOX_API_SCALER_KEYS"))
-	for k := range cfg.ScalerKeys {
-		if _, isAdmin := cfg.APIKeys[k]; isAdmin {
-			return nil, fmt.Errorf("SANDBOX_API_SCALER_KEYS must not share a key with SANDBOX_API_KEYS")
-		}
-		if _, isProvisioner := cfg.ProvisionerKeys[k]; isProvisioner {
-			return nil, fmt.Errorf("SANDBOX_API_SCALER_KEYS must not share a key with SANDBOX_API_PROVISIONER_KEYS")
 		}
 	}
 	envvar.String("SANDBOX_API_LISTEN_ADDR", &cfg.ListenAddr)
@@ -256,10 +230,6 @@ func LoadAPI() (*APIConfig, error) {
 		return nil, err
 	}
 
-	if err := envvar.PositiveDuration("SANDBOX_API_RUNNER_HEARTBEAT_GRACE", &cfg.HeartbeatGrace); err != nil {
-		return nil, err
-	}
-
 	if err := envvar.NonNegativeDuration("SANDBOX_API_IDLE_STOP_AFTER", &cfg.IdleStopAfter); err != nil {
 		return nil, err
 	}
@@ -283,10 +253,6 @@ func LoadAPI() (*APIConfig, error) {
 		return nil, err
 	}
 
-	if err := envvar.PositiveDuration("SANDBOX_API_ORPHAN_REAP_BUFFER", &cfg.OrphanReapBuffer); err != nil {
-		return nil, err
-	}
-
 	if err := envvar.DurationBetween("SANDBOX_API_ACTIVITY_WRITE_INTERVAL", &cfg.ActivityWriteInterval, time.Second, maxActivityWriteInterval); err != nil {
 		return nil, err
 	}
@@ -302,8 +268,6 @@ func LoadAPI() (*APIConfig, error) {
 	if err := envvar.DurationBetween("SANDBOX_API_KEY_CACHE_TTL", &cfg.APIKeyCacheTTL, 0, maxAPIKeyCacheTTL); err != nil {
 		return nil, err
 	}
-
-	cfg.ScalerURL = strings.TrimRight(envvar.Get("SANDBOX_API_SCALER_URL"), "/")
 
 	return cfg, nil
 }

@@ -1,5 +1,5 @@
 // Package api implements the API gateway: authentication, tenant scoping, sandbox
-// CRUD, proxying of exec and file requests to runners, and the idle sweeper.
+// CRUD, proxying of exec and file requests to the runner, and the idle sweeper.
 package api
 
 import (
@@ -9,7 +9,6 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 	"github.com/mixaill76/n8n-sandlock-service/internal/limits"
@@ -34,7 +33,7 @@ func WithRunnerTransport(transport http.RoundTripper) RouterOption {
 // wraps the request chain, and its /metrics handler is mounted here unless
 // cfg gives metrics a listener of their own. Proxied requests report sandbox
 // activity to activity, which the caller runs.
-func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.RunnerRegistry, control SandboxControl, rec *metrics.APIRecorder, activity *ActivityRecorder, opts ...RouterOption) (http.Handler, error) {
+func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, control SandboxControl, rec *metrics.APIRecorder, activity *ActivityRecorder, opts ...RouterOption) (http.Handler, error) {
 	if activity == nil {
 		return nil, errors.New("api: an activity recorder is required")
 	}
@@ -47,7 +46,7 @@ func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.
 	}
 	runnerTransport := options.runnerTransport
 	quota := newTenantQuota(countTenantSandboxes(s))
-	sandboxProxy := sandboxProxyHandler(s, reg, control, cfg, runnerTransport, activity, rec)
+	sandboxProxy := sandboxProxyHandler(s, cfg, runnerTransport, activity)
 	keyCache := newAPIKeyCache(cfg.APIKeyCacheTTL)
 
 	mux := http.NewServeMux()
@@ -74,9 +73,9 @@ func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.
 	mux.HandleFunc("GET /sandboxes", handleListSandboxes(s))
 	// A create holds its slot until the runner is done, even after the client
 	// has gone, so a burst of creates is bounded like any other request.
-	mux.HandleFunc("POST /sandboxes", limitTenant(handleCreateSandbox(s, s, reg, control, cfg, rec, quota)))
+	mux.HandleFunc("POST /sandboxes", limitTenant(handleCreateSandbox(s, s, control, cfg, rec, quota)))
 	if cfg.CodeSandboxesEnabled {
-		mux.HandleFunc("POST /code/sandboxes", limitTenant(handleCreateCodeSandbox(s, s, reg, control, cfg, rec, quota, &singleflight.Group{})))
+		mux.HandleFunc("POST /code/sandboxes", limitTenant(handleCreateCodeSandbox(s, s, control, cfg, rec, quota, &singleflight.Group{})))
 		mux.HandleFunc("DELETE /code/sandboxes/{id}", handleDeleteCodeSandbox(s, control, rec))
 		mux.HandleFunc("DELETE /code/sandboxes/names/{name}", handleDeleteCodeSandboxByName(s, control, rec))
 	}
@@ -91,14 +90,10 @@ func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.
 	mux.HandleFunc("GET /admin/tenants/{id}/keys", handleListTenantKeys(s))
 	mux.HandleFunc("POST /admin/tenants/{id}/keys", handleCreateTenantKey(s))
 	mux.HandleFunc("DELETE /admin/tenants/{id}/keys/{keyId}", handleRevokeTenantKey(s, keyCache))
-	mux.HandleFunc("GET /admin/scaler", handleGetScaler(cfg))
-	mux.HandleFunc("GET /admin/runners", handleListRunners(reg))
-	mux.HandleFunc("PUT /admin/runners/{id}/cordon", handleSetRunnerCordon(reg, control, cfg, true))
-	mux.HandleFunc("DELETE /admin/runners/{id}/cordon", handleSetRunnerCordon(reg, control, cfg, false))
 
 	proxy := limitTenant(sandboxProxy(proxyRoute{}))
 	uploadProxy := limitTenant(sandboxProxy(proxyRoute{limitBody: true}))
-	deleteExecutionProxy := limitTenantDeletes(sandboxProxy(proxyRoute{neverWakes: true}))
+	deleteExecutionProxy := limitTenantDeletes(sandboxProxy(proxyRoute{}))
 
 	mux.HandleFunc("POST /sandboxes/{id}/executions", proxy)
 	mux.HandleFunc("GET /sandboxes/{id}/executions/{exec_id}", proxy)
@@ -124,7 +119,7 @@ func NewGatewayRouter(s store.SandboxStore, cfg *config.APIConfig, reg registry.
 	if rec.Enabled() {
 		handler = metrics.HTTPMiddleware(rec)(handler)
 	}
-	handler = AuthMiddleware(cfg.APIKeys, cfg.ProvisionerKeys, cfg.ScalerKeys, s, keyCache)(handler)
+	handler = AuthMiddleware(cfg.APIKeys, cfg.ProvisionerKeys, s, keyCache)(handler)
 	handler = publicPaths.RejectOtherMethods(handler)
 	handler = LoggingMiddleware(handler)
 	if cfg.EnableCORS {

@@ -29,17 +29,16 @@ func seedCodeSandbox(t *testing.T, s store.SandboxStore, tenantID, name string, 
 	now := time.Now().Unix()
 	id := uuid.New().String()
 	if err := s.Create(&store.SandboxRecord{
-		ID:             id,
-		Status:         "running",
-		CreatedAt:      now,
-		LastActiveAt:   now,
-		RunnerHTTPBase: "http://127.0.0.1:9",
-		TenantID:       tenantID,
-		Ephemeral:      true,
-		Kind:           store.KindCode,
-		Name:           name,
-		OptionsHash:    "h",
-		DrainingSince:  drainingSince,
+		ID:            id,
+		Status:        "running",
+		CreatedAt:     now,
+		LastActiveAt:  now,
+		TenantID:      tenantID,
+		Ephemeral:     true,
+		Kind:          store.KindCode,
+		Name:          name,
+		OptionsHash:   "h",
+		DrainingSince: drainingSince,
 	}); err != nil {
 		t.Fatalf("seed code sandbox: %v", err)
 	}

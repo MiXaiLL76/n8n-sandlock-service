@@ -31,8 +31,8 @@ func TestTenantCannotProxyToOtherTenantSandbox(t *testing.T) {
 	sid := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	if err := s.Create(&store.SandboxRecord{
 		ID: sid, Status: "running", CreatedAt: 1, LastActiveAt: 1,
-		TenantID: a.Tenant.ID, RunnerHTTPBase: runner.URL,
-		Kind: store.KindGeneral,
+		TenantID: a.Tenant.ID,
+		Kind:     store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}

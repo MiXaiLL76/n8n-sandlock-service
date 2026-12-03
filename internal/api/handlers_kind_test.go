@@ -28,7 +28,7 @@ func TestGeneralRoutesDoNotServeCodeSandboxes(t *testing.T) {
 		{ID: generalID, Kind: store.KindGeneral},
 	} {
 		rec.Status, rec.CreatedAt, rec.LastActiveAt = "running", 1, 1
-		rec.TenantID, rec.RunnerHTTPBase = store.AdminTenantID, runner.URL
+		rec.TenantID = store.AdminTenantID
 		if err := s.Create(rec); err != nil {
 			t.Fatalf("create %s: %v", rec.ID, err)
 		}

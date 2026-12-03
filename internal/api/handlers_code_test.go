@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
@@ -176,7 +175,7 @@ func TestCreateCodeSandboxRejectsUnknownKey(t *testing.T) {
 	}
 }
 
-func TestCreateCodeSandboxNoRunners(t *testing.T) {
+func TestCreateCodeSandboxRunnerNotReady(t *testing.T) {
 	router, _ := newTestGateway(t, "admin-key")
 	tenant := mintTenantKey(t, router, `{"name":"code"}`)
 	rr := postCreateCodeSandbox(t, router, tenant.Key.APIKey, codeCreateBody)
@@ -233,9 +232,8 @@ func TestCreateCodeSandboxRunnerRefusals(t *testing.T) {
 	}
 }
 
-// Errors other than the placement sentinels and the runner refusals can hold
-// runner details, such as the Docker command line or a dial target, so the
-// client gets a generic message.
+// Errors other than the runner refusals can hold runner details, such as a
+// path, so the client gets a generic message.
 func TestCodePlacementErrorHidesRunnerDetails(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -243,9 +241,8 @@ func TestCodePlacementErrorHidesRunnerDetails(t *testing.T) {
 		want error
 	}{
 		{name: "runner error", err: fmt.Errorf("failed to create container: %w", errors.New("start the daemon /var/lib/sandbox/sandboxes/x"))},
-		{name: "dial error", err: fmt.Errorf("failed to create container: %w", errors.New("runnerctl dial: tls: open /etc/runner-tls/ca.crt"))},
-		{name: "no runners", err: registry.ErrNoRunners, want: registry.ErrNoRunners},
-		{name: "runners at capacity", err: errRunnersAtCapacity, want: errRunnersAtCapacity},
+		{name: "runner not ready", err: errRunnerNotReady, want: errRunnerNotReady},
+		{name: "runner at capacity", err: errRunnerAtCapacity, want: errRunnerAtCapacity},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := codePlacementError(tc.err)
@@ -344,9 +341,7 @@ func newCodeTestGateway(t *testing.T, fake *fakeSandboxControl, wrap func(store.
 	cfg.APIKeys = map[string]struct{}{"admin-key": {}}
 	cfg.MaxFileBytes = 1024
 	cfg.DefaultMaxSandboxes = 50
-	reg := registry.New(45 * time.Second)
-	reg.Upsert("runner-1", "https://127.0.0.1:9", "127.0.0.1:1", true, false, 10, 0, 0)
-	router, err := NewGatewayRouter(wrap(s), cfg, reg, fake, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil))
+	router, err := NewGatewayRouter(wrap(s), cfg, fake, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}

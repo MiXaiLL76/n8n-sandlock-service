@@ -20,7 +20,6 @@ import (
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
 	"github.com/mixaill76/n8n-sandlock-service/internal/inprocess"
@@ -28,23 +27,10 @@ import (
 	"github.com/mixaill76/n8n-sandlock-service/internal/obs"
 	"github.com/mixaill76/n8n-sandlock-service/internal/runner"
 	runnerconfig "github.com/mixaill76/n8n-sandlock-service/internal/runner/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/runner/cordon"
 	sandlockruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime/sandlock"
 )
 
-const (
-	// The API stores these with each sandbox. They name the runner of the
-	// process; nothing connects to them.
-	localRunnerID          = "local"
-	localRunnerHTTPBaseURL = "http://runner.local"
-	localRunnerControlAddr = "local"
-
-	// localRunnerHeartbeat keeps the runner fresh in the registry of the API,
-	// which drops a runner it did not hear from.
-	localRunnerHeartbeat = 5 * time.Second
-
-	shutdownTimeout = 30 * time.Second
-)
+const shutdownTimeout = 30 * time.Second
 
 func main() {
 	var logLevel slog.LevelVar
@@ -103,7 +89,6 @@ func run(logLevel *slog.LevelVar) error {
 
 	// The runner is reached through an in-process listener, not a port.
 	runnerRecorder := metrics.NewRunnerRecorder(runnerConfig.MetricsEnabled)
-	cordonState := cordon.New()
 	runnerListener := inprocess.NewListener()
 	runnerServer := &http.Server{
 		Handler:           runner.NewRouter(runtime, runnerConfig, runnerRecorder),
@@ -117,22 +102,7 @@ func run(logLevel *slog.LevelVar) error {
 			slog.Error("runner server", "error", err)
 		}
 	}()
-	control := &runner.Control{Runtime: runtime, Config: runnerConfig, Metrics: runnerRecorder, Cordon: cordonState}
-
-	runners := registry.NewMemory(cfg.HeartbeatGrace)
-	registerLocalRunner(ctx, runners, runtime, cordonState)
-	go func() {
-		ticker := time.NewTicker(localRunnerHeartbeat)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				registerLocalRunner(ctx, runners, runtime, cordonState)
-			}
-		}
-	}()
+	control := &runner.Control{Runtime: runtime, Config: runnerConfig, Metrics: runnerRecorder}
 
 	recorder := metrics.NewAPIRecorder(cfg.MetricsEnabled)
 	if recorder.Enabled() {
@@ -144,14 +114,13 @@ func run(logLevel *slog.LevelVar) error {
 			}
 			return float64(count)
 		})
-		recorder.SetRunnersRegistered(func() float64 { return float64(runners.Len()) })
 		slog.Info("metrics endpoint enabled", "path", "/metrics", "addr", cfg.ResolvedMetricsListenAddr())
 	}
 
 	api.LogIdleSweepConfig(cfg)
 	sweepContext, cancelSweep := context.WithCancel(context.Background())
 	defer cancelSweep()
-	api.StartIdleSweeper(sweepContext, sandboxStore, runners, control, cfg)
+	api.StartIdleSweeper(sweepContext, sandboxStore, control, cfg)
 
 	// Stopped after the HTTP server has drained, so open streams count until
 	// then. On stop it writes the activity it has collected one more time.
@@ -167,7 +136,7 @@ func run(logLevel *slog.LevelVar) error {
 	// The idle timeout is below that of the runner server, so the client
 	// never picks a connection that the server is closing.
 	runnerTransport := &http.Transport{DialContext: runnerListener.Dial, MaxIdleConnsPerHost: 64, IdleConnTimeout: 60 * time.Second}
-	handler, err := api.NewGatewayRouter(sandboxStore, cfg, runners, control, recorder, activity, api.WithRunnerTransport(runnerTransport))
+	handler, err := api.NewGatewayRouter(sandboxStore, cfg, control, recorder, activity, api.WithRunnerTransport(runnerTransport))
 	if err != nil {
 		return err
 	}
@@ -253,15 +222,6 @@ func servicePorts(listenAddresses ...string) []uint16 {
 		ports = append(ports, uint16(port))
 	}
 	return ports
-}
-
-// registerLocalRunner writes the state of the runner of this process into the
-// registry the API places sandboxes from.
-func registerLocalRunner(ctx context.Context, runners registry.RunnerRegistry, runtime *sandlockruntime.Runtime, cordonState *cordon.State) {
-	capacity, err := runtime.Capacity(ctx)
-	healthy := err == nil && runtime.Ready(ctx) == nil
-	runners.Upsert(localRunnerID, localRunnerHTTPBaseURL, localRunnerControlAddr,
-		healthy, cordonState.Cordoned(), capacity.Total, capacity.Used, capacity.Stopped)
 }
 
 // removeUnknownSandboxes deletes the sandboxes on disk that the store does not

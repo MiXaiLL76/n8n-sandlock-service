@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
-	"github.com/mixaill76/n8n-sandlock-service/internal/api/registry"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 )
@@ -28,7 +27,7 @@ func newActivityTestGateway(t *testing.T, adminKey string) (http.Handler, store.
 	router, err := NewGatewayRouter(s, &config.APIConfig{
 		APIKeys:      map[string]struct{}{adminKey: {}},
 		MaxFileBytes: 1024,
-	}, registry.New(45*time.Second), &fakeSandboxControl{}, metrics.NewAPIRecorder(false), activity)
+	}, &fakeSandboxControl{}, metrics.NewAPIRecorder(false), activity, WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)
 	}
@@ -67,8 +66,8 @@ func TestSandboxProxyDoesNotCountServerErrorsAsActivity(t *testing.T) {
 	const staleActive = int64(1)
 	if err := s.Create(&store.SandboxRecord{
 		ID: sid, Status: "stopped", CreatedAt: 1, LastActiveAt: staleActive,
-		TenantID: store.AdminTenantID, RunnerHTTPBase: runner.URL,
-		Kind: store.KindGeneral,
+		TenantID: store.AdminTenantID,
+		Kind:     store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
@@ -135,8 +134,8 @@ func TestSandboxProxyCountsClientErrorsAsActivity(t *testing.T) {
 	const sid = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"
 	if err := s.Create(&store.SandboxRecord{
 		ID: sid, Status: "stopped", CreatedAt: 1, LastActiveAt: 1,
-		TenantID: store.AdminTenantID, RunnerHTTPBase: runner.URL,
-		Kind: store.KindGeneral,
+		TenantID: store.AdminTenantID,
+		Kind:     store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
@@ -166,7 +165,6 @@ func TestSandboxProxyCountsClientErrorsAsActivity(t *testing.T) {
 // ErrorHandler path must not count as activity either.
 func TestSandboxProxyDoesNotCountUnreachableRunnerAsActivity(t *testing.T) {
 	runner := newTestRunnerServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	runnerURL := runner.URL
 	runner.Close()
 
 	router, s, activity := newActivityTestGateway(t, "admin-key")
@@ -175,8 +173,8 @@ func TestSandboxProxyDoesNotCountUnreachableRunnerAsActivity(t *testing.T) {
 	const staleActive = int64(1)
 	if err := s.Create(&store.SandboxRecord{
 		ID: sid, Status: "stopped", CreatedAt: 1, LastActiveAt: staleActive,
-		TenantID: store.AdminTenantID, RunnerHTTPBase: runnerURL,
-		Kind: store.KindGeneral,
+		TenantID: store.AdminTenantID,
+		Kind:     store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
@@ -251,8 +249,8 @@ func TestSandboxProxyCountsStreamingResponseUntilItEnds(t *testing.T) {
 	const sid = "abababab-6666-4666-8666-abababababab"
 	if err := s.Create(&store.SandboxRecord{
 		ID: sid, Status: "running", CreatedAt: 1, LastActiveAt: 1,
-		TenantID: store.AdminTenantID, RunnerHTTPBase: runner.URL,
-		Kind: store.KindGeneral,
+		TenantID: store.AdminTenantID,
+		Kind:     store.KindGeneral,
 	}); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
@@ -318,8 +316,8 @@ func TestSandboxProxyWritesWakeAndReturnAfterQuietAtOnce(t *testing.T) {
 	} {
 		if err := s.Create(&store.SandboxRecord{
 			ID: tc.sid, Status: tc.status, CreatedAt: 1, LastActiveAt: 1,
-			TenantID: store.AdminTenantID, RunnerHTTPBase: runner.URL,
-			Kind: store.KindGeneral,
+			TenantID: store.AdminTenantID,
+			Kind:     store.KindGeneral,
 		}); err != nil {
 			t.Fatalf("create sandbox: %v", err)
 		}

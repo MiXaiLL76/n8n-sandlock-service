@@ -24,37 +24,10 @@ func TestAPIRecorderDisabled(t *testing.T) {
 	r.ObserveHTTP("/x", http.MethodGet, http.StatusOK, time.Millisecond)
 	r.ObserveSandboxOp(OpCreate, true)
 	r.ObserveRequestLimited(LimitTenant)
-	r.ObservePlacement(PlacementRetried)
 	r.SetActiveSandboxes(func() float64 { return 1 })
-	r.SetRunnersRegistered(func() float64 { return 1 })
 	r.AddHTTPInFlight(1)
 	if got := r.RequestsLimitedCount(LimitTenant); got != 0 {
 		t.Errorf("RequestsLimitedCount on a disabled recorder = %v, want 0", got)
-	}
-	if got := r.PlacementCount(PlacementRetried); got != 0 {
-		t.Errorf("PlacementCount on a disabled recorder = %v, want 0", got)
-	}
-}
-
-func TestAPIRecorderCountsPlacements(t *testing.T) {
-	r := NewAPIRecorder(true)
-	r.ObservePlacement(PlacementFirstChoice)
-	r.ObservePlacement(PlacementRetried)
-	r.ObservePlacement(PlacementRetried)
-	r.ObservePlacement(PlacementExhausted)
-
-	for result, want := range map[string]float64{
-		PlacementFirstChoice: 1,
-		PlacementRetried:     2,
-		PlacementExhausted:   1,
-		PlacementNoRunner:    0,
-	} {
-		if got := r.PlacementCount(result); got != want {
-			t.Errorf("create_placements_total{result=%q} = %v, want %v", result, got, want)
-		}
-	}
-	if body := scrape(t, r.Registry()); !strings.Contains(body, `sandbox_create_placements_total{result="retried",role="api"} 2`) {
-		t.Errorf("scrape body missing the retried placement series:\n%s", body)
 	}
 }
 
@@ -116,7 +89,6 @@ func TestAPIRecorderObservations(t *testing.T) {
 func TestAPIRecorderScrapeIncludesExpectedFamilies(t *testing.T) {
 	r := NewAPIRecorder(true)
 	r.SetActiveSandboxes(func() float64 { return 3 })
-	r.SetRunnersRegistered(func() float64 { return 2 })
 	r.ObserveHTTP("/sandboxes", http.MethodGet, http.StatusOK, 10*time.Millisecond)
 	r.ObserveSandboxOp(OpCreate, true)
 
@@ -126,7 +98,6 @@ func TestAPIRecorderScrapeIncludesExpectedFamilies(t *testing.T) {
 		"sandbox_http_request_duration_seconds",
 		"sandbox_sandbox_operations_total",
 		"sandbox_sandboxes_active",
-		"sandbox_runners_registered",
 		"go_goroutines",
 		"process_start_time_seconds",
 		`role="api"`,
@@ -223,7 +194,6 @@ func TestRunnerRecorderDisabled(t *testing.T) {
 	r.ObserveRequestLimited(LimitSandbox)
 	r.SetActiveContainers(func() float64 { return 1 })
 	r.SetUnwiredSlots(func() float64 { return 1 })
-	r.SetCordoned(func() float64 { return 1 })
 	r.AddHTTPInFlight(1)
 }
 
@@ -232,14 +202,12 @@ func TestRunnerRecorderStoppedGaugeScrape(t *testing.T) {
 	r.SetActiveContainers(func() float64 { return 2 })
 	r.SetStoppedContainers(func() float64 { return 3 })
 	r.SetUnwiredSlots(func() float64 { return 4 })
-	r.SetCordoned(func() float64 { return 1 })
 
 	body := scrape(t, r.Registry())
 	for _, want := range []string{
 		"sandbox_containers_active",
 		"sandbox_containers_stopped",
 		"sandbox_slots_unwired",
-		`sandbox_runner_cordoned{role="runner"} 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("scrape body missing %q", want)
