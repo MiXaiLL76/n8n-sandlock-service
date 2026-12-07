@@ -2,7 +2,7 @@
 
 Isolated, on-demand execution environments behind a REST API, in one container. Each sandbox is a process tree confined with [sandlock](https://github.com/multikernel/sandlock) (Landlock and seccomp), with a small HTTP daemon inside that runs commands and handles files. The service needs no container runtime, no root and no privileges.
 
-This is a fork of the [n8n Sandbox Service](https://github.com/n8n-io/n8n-sandbox-service). It keeps the client REST API and the TypeScript SDK. It has no Docker runner, no Firecracker runner, no Kubernetes chart and no Postgres store.
+This is a fork of the [n8n Sandbox Service](https://github.com/n8n-io/n8n-sandbox-service). It keeps the client REST API and the TypeScript SDK. The service is one process with an SQLite database. The differences for a client are in [docs/connect-n8n.md](docs/connect-n8n.md#differences-from-the-upstream-service).
 
 ## Get started
 
@@ -10,7 +10,9 @@ This is a fork of the [n8n Sandbox Service](https://github.com/n8n-io/n8n-sandbo
 | --- | --- |
 | Run it on a Linux host | [docs/quickstart-linux.md](docs/quickstart-linux.md) |
 | Know how sandboxes are confined and what that does not cover | [docs/sandlock.md](docs/sandlock.md) |
+| Configure it | [docs/configuration.md](docs/configuration.md) · [docs/limits.md](docs/limits.md) |
 | Call the API | [docs/API.md](docs/API.md) · [TypeScript SDK](sdk/README.md) |
+| Connect n8n | [docs/connect-n8n.md](docs/connect-n8n.md) |
 | Build and test | [AGENTS.md](AGENTS.md) |
 
 The full index is in [docs/README.md](docs/README.md).

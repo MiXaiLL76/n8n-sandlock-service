@@ -15,7 +15,7 @@ With `compose.yaml`, put the variables into the file `.env` next to it.
 | `SANDBOX_API_LISTEN_ADDR` | `:8080` | HTTP listen address. |
 | `SANDBOX_API_ENABLE_CORS` | `false` | Send CORS headers that allow all origins. The browser playground needs it. |
 | `SANDBOX_API_LOG_LEVEL` | `info` | Minimum log severity (`debug`, `info`, `warn`, `error`). `debug` also logs the output of the daemons. |
-| `SANDBOX_API_KEY_CACHE_TTL` | `15s` | How long the service remembers a tenant key lookup (`0`–`1m`, `0` = no cache). A revoked key can work for up to this long. |
+| `SANDBOX_API_KEY_CACHE_TTL` | `15s` | How long the service remembers a tenant key lookup (`0`–`1m`, `0` = no cache). A revoke of a key and a delete of a tenant through the API clear it at once. |
 
 ## Data
 

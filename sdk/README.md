@@ -1,6 +1,6 @@
 # @n8n/sandbox-client
 
-Client for the n8n sandbox service API.
+Client for the API of the sandbox service ([API.md](../docs/API.md)).
 
 ## Install
 
@@ -23,20 +23,20 @@ const client = new SandboxClient({
 
 By default the client retries transient failures: 3 extra attempts (four tries total), backoff with jitter, and HTTP statuses `429` and `503` (plus transport errors, represented as status `0`). `502` is not in the default retry set — the service uses it when repeating the same request is unlikely to help.
 
-The service answers `429` when a tenant or a sandbox has too many requests in progress at once (see [API.md](https://github.com/n8n-io/n8n-sandbox-service/blob/main/docs/API.md#http-429--too-many-requests-in-progress)). It refuses such a request before it reaches the sandbox, so every method except `runCodeTask` is retried on a `429` (see [Code sandboxes](#code-sandboxes)).
+The service answers `429` when a tenant or a sandbox has too many requests in progress at once (see [API.md](../docs/API.md#http-429--too-many-requests-in-progress)). It refuses such a request before it reaches the sandbox, so every method except `runCodeTask` is retried on a `429` (see [Code sandboxes](#code-sandboxes)).
 
 - Turn off retries: `retry: { attempts: 0 }`.
 - Tune backoff: `retry: { attempts: 5, baseDelayMs: 100, maxDelayMs: 30_000, jitter: false }`.
 - Also retry other statuses (only if you accept the risk): `retry: { retryOnStatuses: [429, 502, 503] }`.
 - Idempotent methods (`GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE`) use this policy automatically.
 - On other statuses and transport errors, `POST` is retried only where the service makes it idempotent, such as `createSandbox` with an explicit `id`. Other `POST`s, such as appending to a file, are retried only on a `429`.
-- `createSandbox` without an `id` is also retried on a `503` whose body has `reason: "no_capacity"` or `"volume_store_unavailable"`: nothing was created (see [API.md](https://github.com/n8n-io/n8n-sandbox-service/blob/main/docs/API.md#post-sandboxes)). Once the retries run out, it throws a `SandboxServiceError` with that `reason`.
+- `createSandbox` without an `id` is also retried on a `503` whose body has `reason: "no_capacity"`: nothing was created (see [API.md](../docs/API.md#post-sandboxes)). Once the retries run out, it throws a `SandboxServiceError` with that `reason`.
 
 `exec` still has its own stream resume loop (`exec_id`, `POST` then `GET` follow): after a `503`, a transport error or a stream that ends early, it posts the same `exec_id` again, or resumes with `GET` once events have arrived. Constructor `retry` applies to each underlying HTTP call: `GET` resume lines benefit from the default policy, and an exec `POST` refused with `429` is re-posted with the same `exec_id`, which starts the command, or follows it if an earlier attempt started it. When those retries run out on a `429` while the command may be running, `exec` cancels it in the background and throws. It does not replace the exec event/state machine.
 
 ### Sandbox lifecycle
 
-`createSandbox` requires an `egress` mode: `'public'` (the internet, minus private ranges) or `'none'` (no outbound connection, DNS included). It is fixed at creation and echoed on every sandbox record. Reconnecting by `id` with a different mode is refused by the API (`409`). If the API returns a sandbox that is not in the requested mode (it predates egress modes and ignored the field), `createSandbox` throws `EgressMismatchError` with its `sandboxId`.
+`createSandbox` requires an `egress` mode: `'public'` (the internet, minus the [denied ranges](../docs/sandlock.md#network)) or `'none'` (no network, DNS included). It is fixed at creation and is in every sandbox record. The API refuses a reconnect by `id` with a different mode (`409`). If the API returns a sandbox that is not in the requested mode, `createSandbox` throws `EgressMismatchError` with its `sandboxId`.
 
 ```ts
 // Create a sandbox
@@ -58,19 +58,7 @@ const scratch = await client.createSandbox({ ephemeral: true, egress: 'public' }
 console.log(scratch.ephemeral); // true
 
 // Owner: the tenant id the key belongs to, or "__admin__" with an admin key.
-// Undefined against a service from before the field existed.
 console.log(scratch.tenantId);
-
-// Read-only volumes: attached at creation (by name or sha256 digest), fixed for the sandbox's lifetime.
-// Optional volumes that are missing or fail are left out with `attached: false` and a `reason`.
-const withVolumes = await client.createSandbox({
-  egress: 'public',
-  volumes: [
-    { name: 'n8n-assistant-2.45.5', mountPath: '/mnt/assistant', optional: true },
-    { digest: 'sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08', mountPath: '/mnt/tools' },
-  ],
-});
-console.log(withVolumes.volumes);
 
 // Get sandbox info
 const info = await client.getSandbox(sandbox.id);
@@ -78,6 +66,8 @@ const info = await client.getSandbox(sandbox.id);
 // Delete sandbox
 await client.deleteSandbox(sandbox.id);
 ```
+
+The service has no volumes. `createSandbox` still accepts the `volumes` option of the upstream service. A volume with `optional: true` comes back in `volumes` of the record with `attached: false` and `reason: 'not_found'`. A volume that is not optional fails the create with a `SandboxServiceError` with `status` `400`.
 
 ### Request timeout (`requestTimeoutMs` option)
 
@@ -256,7 +246,7 @@ The client never follows redirects: a 3xx is thrown as `SandboxServiceError` lik
 
 ### Sandbox restarts
 
-If a sandbox's guest crashes, the service recovers it by rebooting its filesystem and then fails the request that triggered the recovery with `SandboxCrashedError` (HTTP 409). The files are intact; everything that was in memory is not. Retry the request once — the sandbox is already running again — and relaunch whatever it was running in the background:
+If the daemon of a sandbox ends by itself, the next request starts the sandbox again and then fails with `SandboxCrashedError` (HTTP 409). The files stay. All that was in memory is lost. Retry the request one time, because the sandbox runs again, and start again what it ran in the background:
 
 ```ts
 import { SandboxCrashedError } from '@n8n/sandbox-client';
@@ -275,7 +265,7 @@ try {
 
 It is never retried automatically: an invisible retry would hide the loss. After a restart, a completed execution is no longer readable (`resumeExecution` throws a 404 `SandboxServiceError`).
 
-An idle stop can also lose memory (on the Docker runtime a stopped container is restarted, not resumed) but raises no `SandboxCrashedError`; it shows as `status: "stopped"` in `getSandbox`, whereas a crash leaves `status` at `running`. Details: [API.md](https://github.com/n8n-io/n8n-sandbox-service/blob/main/docs/API.md#http-409-sandbox_restarted--the-sandbox-came-back-without-its-memory).
+An idle stop and a restart of the service also end all processes of a sandbox, but raise no `SandboxCrashedError`. An idle stop shows as `status: "stopped"` in `getSandbox`. Details: [API.md](../docs/API.md#http-409-sandbox_restarted--the-sandbox-came-back-without-its-memory).
 
 ## Breaking change in 1.0
 

@@ -57,7 +57,18 @@ The volume `sandbox-data` at `/var/lib/sandbox` holds the database (`api.db`) an
 
 The service listens on plain HTTP. Put a reverse proxy with TLS in front of it when clients are not on the same host.
 
+## Make targets
+
+| Target | What it does |
+| --- | --- |
+| `make up` | Builds the image and starts the service with Compose. The API key is `test` unless `SANDBOX_API_KEYS` is set. |
+| `make smoke` | Runs a smoke test of the API against that service. |
+| `make down` | Stops and removes the service. The data volume stays. |
+| `make playground` | Starts the [playground](../playground/README.md) at `http://localhost:5173`. |
+
 ## Next steps
 
-- [Sandlock runtime](sandlock.md) — confinement, configuration and what is not covered
+- [Sandlock runtime](sandlock.md) — confinement and what is not covered
+- [Configuration](configuration.md)
 - [REST API](API.md)
+- [Connect n8n](connect-n8n.md)
