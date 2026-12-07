@@ -88,3 +88,33 @@ func TestSandboxProxyRefusesRunnerRedirect(t *testing.T) {
 		t.Fatalf("expected %d events with runner_redirect_location, got %d", upstreamHits.Load(), logged)
 	}
 }
+
+// The daemon answers 403 for a file path the sandbox policy denies. The API
+// must relay the status and the error body.
+func TestSandboxProxyRelaysA403OfAFileRoute(t *testing.T) {
+	const body = `{"error":"file_read open /etc/shadow: open /etc/shadow: permission denied","code":403}`
+	runner := newTestRunnerServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer runner.Close()
+
+	router, s, _ := newActivityTestGateway(t, "admin-key")
+	sid := "aaaaaaaa-bbbb-cccc-dddd-ffffffffffff"
+	if err := s.Create(&store.SandboxRecord{
+		ID: sid, Status: "running", CreatedAt: 1, LastActiveAt: 1,
+		Kind: store.KindGeneral,
+	}); err != nil {
+		t.Fatalf("create sandbox: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/sandboxes/"+sid+"/files/content?path=/home/user/link", nil)
+	req.Header.Set("X-Api-Key", "admin-key")
+	rr := httptest.NewRecorder()
+	router.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusForbidden || rr.Body.String() != body {
+		t.Fatalf("got %d %q, want the 403 of the daemon %q", rr.Code, rr.Body.String(), body)
+	}
+}

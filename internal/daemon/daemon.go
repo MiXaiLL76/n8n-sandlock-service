@@ -483,6 +483,9 @@ func fileOpStatusCode(err error) int {
 		return opErr.status
 	case errors.Is(err, fs.ErrNotExist):
 		return http.StatusNotFound
+	// EACCES and EPERM: the sandbox policy or the file mode denies the path.
+	case errors.Is(err, fs.ErrPermission):
+		return http.StatusForbidden
 	case errors.Is(err, syscall.EINVAL), errors.Is(err, syscall.ENOTEMPTY):
 		return http.StatusBadRequest
 	default:

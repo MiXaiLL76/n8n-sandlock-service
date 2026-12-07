@@ -486,3 +486,35 @@ func TestProxyHandlersDoNotUseTheDefaultTransport(t *testing.T) {
 		})
 	}
 }
+
+// The daemon answers 403 when the sandbox policy denies a file path. The
+// client must get that status and body, not a 5xx of the runner.
+func TestFileProxiesRelayADaemon403(t *testing.T) {
+	const body = `{"error":"file_read open /etc/shadow: open /etc/shadow: permission denied","code":403}`
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer daemon.Close()
+
+	requests := map[string]struct {
+		handler func(runnerruntime.Runtime, *config.Config, *metrics.RunnerRecorder) http.HandlerFunc
+		method  string
+	}{
+		"proxy":        {ProxyHandler, http.MethodGet},
+		"upload proxy": {UploadProxyHandler, http.MethodPut},
+	}
+	for name, tc := range requests {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "/sandboxes/"+proxyTestSandboxID+"/files/content?path=/home/user/link", strings.NewReader("x"))
+			req.SetPathValue("id", proxyTestSandboxID)
+			rec := httptest.NewRecorder()
+			tc.handler(&fakeRuntime{daemonURL: daemon.URL}, proxyTestConfig(), metrics.NewRunnerRecorder(metrics.NewAPIRecorder(false))).ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusForbidden || rec.Body.String() != body {
+				t.Fatalf("got %d %q, want the daemon's 403 %q", rec.Code, rec.Body.String(), body)
+			}
+		})
+	}
+}

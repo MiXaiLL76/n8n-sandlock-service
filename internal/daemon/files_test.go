@@ -451,6 +451,12 @@ func TestFileOpStatusCode(t *testing.T) {
 	denied := filepath.Join(base, "not found")
 	permission := fmt.Errorf("file_list readdir %s: %w", denied,
 		&fs.PathError{Op: "open", Path: denied, Err: syscall.EACCES})
+	operationNotPermitted := fmt.Errorf("file_delete remove %s: %w", denied,
+		&fs.PathError{Op: "unlinkat", Path: denied, Err: syscall.EPERM})
+	// copyFile returns the error of the os package with no text before it.
+	copyDenied := error(&fs.PathError{Op: "open", Path: denied, Err: syscall.EACCES})
+	renameDenied := fmt.Errorf("file_move rename: %w",
+		&os.LinkError{Op: "rename", Old: denied, New: denied, Err: syscall.EACCES})
 
 	tests := []struct {
 		name string
@@ -469,7 +475,10 @@ func TestFileOpStatusCode(t *testing.T) {
 		{"invalid argument", invalidArgument, http.StatusBadRequest},
 		{"directory not empty", HandleFileDelete(dir, false, false), http.StatusBadRequest},
 		{"mkdir of an existing directory", HandleFileMkdir(dir, false), http.StatusInternalServerError},
-		{"permission error under a path containing not found", permission, http.StatusInternalServerError},
+		{"permission error under a path containing not found", permission, http.StatusForbidden},
+		{"operation not permitted", operationNotPermitted, http.StatusForbidden},
+		{"copy: permission error", copyDenied, http.StatusForbidden},
+		{"move: permission error", renameDenied, http.StatusForbidden},
 		{"not found under a path containing already exists", notFoundUnderAlreadyExists, http.StatusNotFound},
 	}
 	for _, tc := range tests {
