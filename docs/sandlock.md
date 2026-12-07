@@ -41,6 +41,7 @@ At startup the service starts one probe sandbox. If the probe fails, the service
 | Wake | The next request starts the daemon again. |
 | Crash | A daemon that ends by itself is reported one time: the next request gets `409 sandbox_restarted`, as with the upstream runners. |
 | Delete | Kills the processes and removes the directory. |
+| Background jobs | A process that a command leaves behind runs until the sandbox stops. The daemon becomes its parent when its own parent ends. |
 | Service restart | No sandbox process outlives the service. Every sandbox on disk is stopped, and the next request starts it. A sandbox directory that the database does not know is removed. |
 
 A stopped sandbox keeps its capacity slot (`SANDBOX_RUNNER_CAPACITY_TOTAL`).
@@ -112,6 +113,8 @@ A task that changes `$execution.customData` or the workflow static data does not
 The runtime cannot stop a task. At a timeout or a cancel the daemon stops the runtime after 5 s. Later tasks of that sandbox then fail, and the client must delete the sandbox. A task that takes more memory than the limit ends the runtime in the same way.
 
 The vm context of a task is not a boundary. Task code can get the Node process and then has what the sandbox has: its three directories, no network, and the token of its own daemon. The token gives it no more, because the daemon runs in the same confinement.
+
+The tasks of one code sandbox are not isolated from each other. A task can read the files of the other tasks, end them, and send tasks to its own daemon. The limits of the daemon are for well-behaved code. Give each trust domain its own code sandbox.
 
 ## Network
 
@@ -192,5 +195,6 @@ The data dir must be short enough for a Unix socket path: `<data>/sandboxes/<id>
 - The memory limit is for each sandbox. Only the container limit caps the sum.
 - A sandbox can fill the data volume.
 - A sandbox can reach every public address unless egress is `none`.
+- A sandbox can read the size and the mode of a file whose path it knows, also outside its directories. It cannot list a directory or read a file there.
 
 Use the service for a team that trusts its users and runs code it does not fully trust. Do not use it as the only boundary between hostile tenants.

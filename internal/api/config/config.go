@@ -46,7 +46,7 @@ type APIConfig struct {
 	APIKeys map[string]struct{}
 
 	// ProvisionerKeys is parsed from SANDBOX_API_PROVISIONER_KEYS; may be
-	// empty. See docs/security-model.md, "Provisioner keys".
+	// empty. See docs/API.md, "API keys and tenants".
 	ProvisionerKeys map[string]struct{}
 
 	// ListenAddr is the TCP address the API gateway listens on.
@@ -113,7 +113,7 @@ type APIConfig struct {
 	// last_active_at of the sandboxes it served, in one statement.
 	// last_active_at can trail the last request by twice this, so the stop
 	// window and the request-path fence are extended by twice this, and deletes
-	// by four times (docs/architecture.md, "Sandbox activity").
+	// by four times (docs/API.md, "Sandbox activity").
 	// Parsed from SANDBOX_API_ACTIVITY_WRITE_INTERVAL (1s–1m, default 5s).
 	ActivityWriteInterval time.Duration
 	// MaxResponseActivity is how long a response that is still open, such as an
@@ -124,7 +124,7 @@ type APIConfig struct {
 
 	// APIKeyCacheTTL is how long each API pod remembers a tenant key lookup,
 	// unknown keys included, so a revoked key keeps working on other pods for
-	// up to this long (docs/architecture.md, "Tenant key cache"). Parsed from
+	// up to this long (docs/API.md, "API keys and tenants"). Parsed from
 	// SANDBOX_API_KEY_CACHE_TTL (0–1m, default 15s; 0 = no cache).
 	APIKeyCacheTTL time.Duration
 

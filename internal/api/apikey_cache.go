@@ -13,7 +13,7 @@ import (
 const maxAPIKeyCacheEntries = 10_000
 
 // apiKeyCache remembers tenant key lookups; a nil cache remembers nothing.
-// How: "Tenant key cache" in docs/architecture.md.
+// How: "API keys and tenants" in docs/API.md.
 type apiKeyCache struct {
 	ttl   time.Duration
 	now   func() time.Time

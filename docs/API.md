@@ -529,7 +529,7 @@ List files in a sandbox directory.
 - `id` — Sandbox UUID
 
 **Query Parameters:**
-- `path` — Directory path (default: `/`)
+- `path` — Directory path (default: `/home/user`; a sandbox cannot read `/`)
 - `recursive` — `true` to list recursively (default: `false`)
 - `extension` — Filter by file extension, e.g. `.ts` (default: none)
 
@@ -627,7 +627,7 @@ Write many files in one request from a tar archive, plain or gzip-compressed. Pa
 
 **Request:**
 - `Content-Type: application/x-tar` or `application/gzip`; gzip is recognised from the body, not the header
-- Body: a tar archive whose entry paths are relative to `path`
+- Body: a tar archive whose entry paths are relative to `path`. For a `path` above `/home/user`, such as `/`, the entries must name the home (`home/user/...`): a sandbox can write its home only, and an entry outside it gets `403`
 - Max size: 10 MiB, compressed (`SANDBOX_API_MAX_FILE_BYTES`)
 
 Only regular files and directories are accepted. An entry with an absolute path or a `..` component, a link, device, FIFO or sparse file, or a path that resolves outside `path` (for example through a symlink already in the sandbox) is refused with `400` naming the entry. Modes, owners and times in the archive are ignored: new files get `0644` and new directories `0755`, while existing ones keep theirs, as with `PUT /sandboxes/{id}/files`.
@@ -919,7 +919,7 @@ Closing the stream before the terminal event cancels the task, like [`DELETE`](#
 
 By default, the input files can be at most 64 MiB in total ([limits](limits.md)). The body must arrive in 30 s ([time limits](limits.md#time-limits-on-requests)). An open request counts toward the [in-progress limits](#http-429--too-many-requests-in-progress) and keeps the sandbox active.
 
-**Errors:** `400` invalid id or body too large, `401` missing or unknown API key, `403` provisioner key, `404` no code sandbox with this id for the caller, or the sandbox was idle too long, `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` no runner for the sandbox, `503` runner or daemon not available. The daemon sends all other statuses. Over HTTP/1, an error can arrive before the upload ends. The service then closes the connection.
+**Errors:** `400` invalid id or body too large, `401` missing or unknown API key, `403` provisioner key, `404` no code sandbox with this id for the caller, or the sandbox was idle too long, `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `503` runner or daemon not available. The daemon sends all other statuses. Over HTTP/1, an error can arrive before the upload ends. The service then closes the connection.
 
 **Example:**
 
@@ -942,7 +942,7 @@ This route does not wake a stopped sandbox. A stopped sandbox has no running tas
 
 **Response:** `202 Accepted` when the cancel is requested. The response does not wait for the task to stop.
 
-**Errors:** `400` invalid id, `401` missing or unknown API key, `403` provisioner key, `404` no code sandbox with this id for the caller, or no running task with this id (body `{"code":"not_found","message":"task not running"}`), `429` too many `DELETE`s in progress, `502` no runner for the sandbox, `503` runner or daemon not available.
+**Errors:** `400` invalid id, `401` missing or unknown API key, `403` provisioner key, `404` no code sandbox with this id for the caller, or no running task with this id (body `{"code":"not_found","message":"task not running"}`), `429` too many `DELETE`s in progress, `503` runner or daemon not available.
 
 **Example:**
 

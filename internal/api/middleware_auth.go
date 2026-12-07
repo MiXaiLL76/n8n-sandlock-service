@@ -18,7 +18,7 @@ type authRole string
 const (
 	roleAdmin authRole = "admin"
 	// roleProvisioner: tenant create, limit update and delete only. See
-	// docs/security-model.md, "Provisioner keys".
+	// docs/API.md, "API keys and tenants".
 	roleProvisioner authRole = "provisioner"
 	roleTenant      authRole = "tenant"
 )

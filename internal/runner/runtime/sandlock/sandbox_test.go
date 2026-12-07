@@ -71,13 +71,16 @@ func newRealRuntime(t *testing.T, change func(*Config)) *realRuntime {
 	mustWriteFile(t, filepath.Join(templateDir, "venv", "bin", "tool"), "#!"+templateDir+"/venv/bin/python\n")
 
 	config := Config{
-		DataDir:            dataDir,
-		DefaultMemoryMB:    512,
-		DefaultCPUPercent:  100,
-		DefaultPidsMax:     64,
-		TemplateDir:        templateDir,
-		DaemonPath:         tools.Daemon,
-		ReadablePaths:      []string{tools.Directory},
+		DataDir:           dataDir,
+		DefaultMemoryMB:   512,
+		DefaultCPUPercent: 100,
+		DefaultPidsMax:    64,
+		TemplateDir:       templateDir,
+		DaemonPath:        tools.Daemon,
+		ReadablePaths:     []string{tools.Directory},
+		// These tests start no code sandbox.
+		CodeDaemonPath:     filepath.Join(tools.Directory, "no-code-daemon"),
+		CodeRuntimeDir:     filepath.Join(tools.Directory, "no-code-runtime"),
 		RewriteCommandHome: true,
 		Network:            sandlockpolicy.DefaultNetworkPolicy(),
 	}

@@ -35,7 +35,7 @@ The `.env` file of the repository is not used.
 - `isolation.spec.ts` and `network-isolation.spec.ts` are tables 6 and 7 of [feat_sandlock_testing.md](../feat_sandlock_testing.md). The number of the row is in the name of the test.
 - `service-restart.spec.ts` restarts and kills the service.
 - Tests that look into the container (`docker compose exec`, `docker inspect`) are skipped when `e2e/run.sh` did not start the service.
-- A test with `test.fail()` is a known defect of the service. It is reported as passed while the defect is there, and as failed when the defect is gone.
+- `code-sandbox.spec.ts` runs tasks in the n8n task format in code sandboxes.
 
 ## Against a service that runs
 

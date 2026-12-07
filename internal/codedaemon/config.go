@@ -35,7 +35,7 @@ type Config struct {
 	// CODE_DAEMON_TOKEN.
 	Token string
 	// AllowLocalClients disables the check that rejects requests from inside
-	// the sandbox. Only for debugging and local development.
+	// the sandbox. Tests set it.
 	AllowLocalClients bool
 	MaxConcurrency    int // Number of lanes. Each running or uploading task holds one.
 
@@ -57,9 +57,6 @@ func LoadConfig() (Config, error) {
 	// runner from a process of the sandbox.
 	if daemonlisten.IsUnix(cfg.ListenAddr) && cfg.Token == "" {
 		return Config{}, errTokenMissing
-	}
-	if err := envvar.Bool("CODE_DAEMON_ALLOW_LOCAL_CLIENTS", &cfg.AllowLocalClients); err != nil {
-		return Config{}, err
 	}
 	if err := envvar.IntBetween("CODE_DAEMON_MAX_CONCURRENCY", &cfg.MaxConcurrency, 1, 32); err != nil {
 		return Config{}, err

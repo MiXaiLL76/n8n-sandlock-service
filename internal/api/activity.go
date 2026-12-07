@@ -20,7 +20,7 @@ func activityWriteInterval(cfg *config.APIConfig) time.Duration {
 
 // activityLag is how long last_active_at can trail a sandbox's last use: up to
 // one interval until the next write starts, and up to one interval for that
-// write ("Sandbox activity" in docs/architecture.md).
+// write ("Sandbox activity" in docs/API.md).
 func activityLag(cfg *config.APIConfig) time.Duration {
 	return 2 * activityWriteInterval(cfg)
 }
