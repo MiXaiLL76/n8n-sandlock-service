@@ -8,17 +8,14 @@ import {
   type EgressMode,
   type ExecResult,
 } from '@n8n/sandbox-client';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 
 /** Admin key from env (SANDBOX_API_KEYS). Used to mint tenant keys. */
 export const ADMIN_API_KEY = process.env.SANDBOX_API_KEY || 'test';
 /** Provisioner key (SANDBOX_API_PROVISIONER_KEYS): tenant create, limit update and delete only. */
 export const PROVISIONER_API_KEY = process.env.SANDBOX_API_PROVISIONER_KEY || 'provisioner-test';
-/** Scaler key (SANDBOX_API_SCALER_KEYS): GET /admin/runners only. */
-export const SCALER_API_KEY = process.env.SANDBOX_API_SCALER_KEY || 'scaler-test';
-/** Volume publisher key (SANDBOX_API_VOLUME_PUBLISHER_KEYS): the /shared-volumes routes only. */
-export const VOLUME_PUBLISHER_API_KEY = process.env.SANDBOX_API_VOLUME_PUBLISHER_KEY || 'volume-publisher-test';
-export const BASE_URL = process.env.BASE_URL || process.env.BASE_URL_A || 'http://localhost:8080';
+export const BASE_URL = process.env.BASE_URL || 'http://localhost:8080';
 
 let tenantApiKey: string | null = null;
 let tenantMintPromise: Promise<string> | null = null;
@@ -123,7 +120,6 @@ function isTransientCreateError(err: unknown): boolean {
     msg.includes('timeout waiting for daemon') ||
     msg.includes('connect to daemon') ||
     msg.includes('daemon temporarily unavailable') ||
-    msg.includes('runner unavailable') ||
     msg.includes('internal server error')
   );
 }
@@ -150,8 +146,8 @@ export async function deleteSandbox(id: string, c?: SandboxClient): Promise<void
   try {
     await (c ?? client).deleteSandbox(id);
   } catch (err) {
-    // Idempotent cleanup: row may already be gone after runner-gone reap or a
-    // retried DELETE whose first attempt succeeded.
+    // Idempotent cleanup: the row may already be gone after a retried DELETE
+    // whose first attempt succeeded.
     if (err instanceof SandboxServiceError && err.status === 404) return;
     throw err;
   }
@@ -159,16 +155,11 @@ export async function deleteSandbox(id: string, c?: SandboxClient): Promise<void
 
 /**
  * Mints a tenant with `max_sandboxes: quota`, sends `creates` creates for it at
- * once, spread over baseUrls (one per API pod), and expects exactly `quota` of
- * them to be created and the rest refused with 403. Removes the tenant and
- * whatever it ended up with afterwards.
+ * once, and expects exactly `quota` of them to be created and the rest refused
+ * with 403. Removes the tenant and whatever it ended up with afterwards.
  */
-export async function expectParallelCreatesStopAtQuota(
-  baseUrls: string[],
-  quota: number,
-  creates: number,
-): Promise<void> {
-  const minted = await fetch(`${baseUrls[0]}/admin/tenants`, {
+export async function expectParallelCreatesStopAtQuota(quota: number, creates: number): Promise<void> {
+  const minted = await fetch(`${BASE_URL}/admin/tenants`, {
     method: 'POST',
     headers: { 'X-Api-Key': ADMIN_API_KEY, 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: `e2e-quota-${process.pid}-${Date.now()}`, max_sandboxes: quota }),
@@ -177,17 +168,16 @@ export async function expectParallelCreatesStopAtQuota(
   const body = (await minted.json()) as { tenant: { id: string }; key: { api_key: string } };
   const tenant = { 'X-Api-Key': body.key.api_key, 'Content-Type': 'application/json' };
   const listIds = async (): Promise<string[]> => {
-    const resp = await fetch(`${baseUrls[0]}/sandboxes`, { headers: tenant });
+    const resp = await fetch(`${BASE_URL}/sandboxes`, { headers: tenant });
     expect(resp.status).toBe(200);
     return ((await resp.json()) as Array<{ id: string }>).map((s) => s.id).sort();
   };
-  // A 503 means nothing was created: no runner had room, or, with the Postgres
-  // registry, the pick skipped a runner row another pick held. Repeat those;
-  // they say nothing about the quota. Not a 500: a save-time refusal wrongly
-  // answered with 500 would pass on the retry, refused by the early check.
-  const create = async (baseUrl: string): Promise<Response> => {
+  // A 503 means nothing was created. Repeat those; they say nothing about the
+  // quota. Not a 500: a save-time refusal wrongly answered with 500 would pass
+  // on the retry, refused by the early check.
+  const create = async (): Promise<Response> => {
     for (let attempt = 1; ; attempt++) {
-      const resp = await fetch(`${baseUrl}/sandboxes`, {
+      const resp = await fetch(`${BASE_URL}/sandboxes`, {
         method: 'POST',
         headers: tenant,
         body: '{}',
@@ -200,9 +190,7 @@ export async function expectParallelCreatesStopAtQuota(
 
   let passed = false;
   try {
-    const responses = await Promise.all(
-      Array.from({ length: creates }, (_, i) => create(baseUrls[i % baseUrls.length])),
-    );
+    const responses = await Promise.all(Array.from({ length: creates }, () => create()));
     const created: string[] = [];
     for (const resp of responses) {
       const json = (await resp.json()) as { id?: string; error?: string };
@@ -234,8 +222,8 @@ export async function expectParallelCreatesStopAtQuota(
       problems.push(`list sandboxes: ${err}`);
       return [] as string[];
     });
-    await Promise.all(ids.map((id) => remove(`${baseUrls[0]}/sandboxes/${id}`, tenant)));
-    await remove(`${baseUrls[0]}/admin/tenants/${body.tenant.id}`, { 'X-Api-Key': ADMIN_API_KEY });
+    await Promise.all(ids.map((id) => remove(`${BASE_URL}/sandboxes/${id}`, tenant)));
+    await remove(`${BASE_URL}/admin/tenants/${body.tenant.id}`, { 'X-Api-Key': ADMIN_API_KEY });
     if (problems.length > 0) {
       const msg = `cleanup of tenant ${body.tenant.id} failed: ${problems.join('; ')}`;
       if (passed) throw new Error(msg);
@@ -267,7 +255,6 @@ function isTransientExecError(err: unknown): boolean {
   return (
     msg.includes('internal server error') ||
     msg.includes('daemon temporarily unavailable') ||
-    msg.includes('runner unavailable') ||
     msg.includes('sandbox temporarily unavailable') ||
     msg.includes('sandbox exec stream ended without an exit event')
   );
@@ -302,82 +289,6 @@ export async function execWithTransientRetry(
   }
   throw new Error(`exec did not recover within ${deadlineMs}ms: ${String(lastErr)}`);
 }
-
-/**
- * Kills a sandbox's guest from the inside, with no host access.
- *
- * `kill -9 1` does not work and fails silently: the kernel drops any signal that
- * init has installed no handler for, and SIGKILL can never be handled, so the
- * signal is discarded and the killer still exits 0. SIGTERM is the opposite —
- * the daemon calls `signal.Notify` for it, so it is delivered, the daemon shuts
- * down and returns from `main`, and a PID 1 that exits panics the kernel. The
- * golden boot args carry `panic=1 reboot=k`, so the panic resets the CPU about a
- * second later and the VM is gone. Signalling PID 1 is permitted because the
- * daemon drops to uid 1000 at startup and runs execs as that same user.
- *
- * On Firecracker the VMM process exits, which is what the runner detects. On
- * Docker PID 1 is Docker's init, which passes the signal on to the daemon; the
- * container exits with it and its restart policy brings it back.
- *
- * Sent as a bare request rather than through `exec`, because the SDK reacts to
- * the dropped stream the way any client would: it resumes the execution over
- * `GET /executions/{exec_id}`. That route wakes a stopped sandbox and reports the
- * recovery as a 409, by design — so going through the SDK recovers the very crash
- * the caller asked for, before the caller can observe it. The stream is abandoned
- * instead of read for the same reason. The delete that follows is harmless here:
- * it never wakes a sandbox, so it cannot take the report.
- */
-export async function crashGuest(id: string): Promise<void> {
-  // Resolved outside the try: minting the tenant key is not the request whose
-  // failure a crash is allowed to look like.
-  const requestHeaders = await headers({ 'Content-Type': 'application/json' });
-
-  let res: Response;
-  try {
-    res = await fetch(`${BASE_URL}/sandboxes/${id}/executions`, {
-      method: 'POST',
-      headers: requestHeaders,
-      body: JSON.stringify({ command: 'kill -TERM 1' }),
-    });
-  } catch {
-    // Shutdown is graceful, so this call normally returns before the guest goes
-    // down — but a dropped connection is the requested outcome, not a failure.
-    return;
-  }
-
-  // The daemon writes the 200 and flushes it before it runs the command, so a
-  // delivered kill always carries one. Any other status is a request that never
-  // reached the guest, and a caller that went on would wait out its crash timeout
-  // on a sandbox that is still alive.
-  if (!res.ok) {
-    throw new Error(`crash guest ${id} failed: ${res.status} ${await res.text()}`);
-  }
-  await res.body?.cancel();
-}
-
-/**
- * Command that adds a second IPv4 address to eth0 through the legacy ioctl,
- * since iproute2 is absent from the sandbox image. The ':1' label keeps the
- * address secondary, so the sandbox's own address — and with it the daemon
- * connection carrying the exec — survives.
- *
- * It runs as the sandbox user, which has no CAP_NET_ADMIN, so the ioctl is
- * denied. Callers expect that: sandbox-capabilities.spec.ts asserts the denial,
- * and network-isolation.spec.ts skips on it.
- */
-export const addAddress = (ip: string) =>
-  `python3 -c "import fcntl,socket,struct;` +
-  `s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);` +
-  `fcntl.ioctl(s,0x8916,struct.pack('16sH2s4s16s',b'eth0:1',socket.AF_INET,` +
-  `b'\\x00\\x00',socket.inet_aton('${ip}'),b'\\x00'*16))"`;
-
-/** An unused address in the same /24 as ip. */
-export const siblingOf = (ip: string) => ip.split('.').slice(0, 3).concat('250').join('.');
-
-/** Sends the runner's volume mount request from inside the sandbox; prints the status. */
-export const callVolumeMount =
-  `curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST ` +
-  `-H 'Content-Type: application/json' -d '{"volumes":[]}' http://127.0.0.1:8081/volumes/mount`;
 
 export async function uploadFile(
   id: string,
@@ -529,142 +440,143 @@ export async function waitForSandbox404(
   expect(last.status).toBe(404);
 }
 
-export function docker(args: string[]): string {
-  return execFileSync('docker', args, {
-    stdio: ['pipe', 'pipe', 'pipe'],
+// --- Internet access of a sandbox ------------------------------------------
+
+/**
+ * The proxy that a command in a sandbox uses to reach the internet
+ * (E2E_SANDBOX_PROXY). Empty when sandboxes reach the internet directly.
+ */
+export const SANDBOX_PROXY = process.env.E2E_SANDBOX_PROXY || '';
+
+/** True when a sandbox reaches public addresses and public DNS without a proxy. */
+export const DIRECT_INTERNET = SANDBOX_PROXY === '';
+
+/** The `env` of an execution whose command needs the internet. */
+export function internetEnv(): Record<string, string> | undefined {
+  if (!SANDBOX_PROXY) return undefined;
+  return {
+    http_proxy: SANDBOX_PROXY,
+    https_proxy: SANDBOX_PROXY,
+    HTTP_PROXY: SANDBOX_PROXY,
+    HTTPS_PROXY: SANDBOX_PROXY,
+  };
+}
+
+// --- The real home directory -----------------------------------------------
+
+/** The data directory of the service in its container. */
+export const DATA_DIR = process.env.E2E_DATA_DIR || '/var/lib/sandbox';
+
+/** The directory of a sandbox in the container of the service. */
+export const sandboxDir = (id: string) => `${DATA_DIR}/sandboxes/${id}`;
+
+/**
+ * The real home of a sandbox. A request can name /home/user, but the output
+ * of a command shows this path.
+ */
+export const realHome = (id: string) => `${sandboxDir(id)}/home`;
+
+// --- The container of the service ------------------------------------------
+
+/**
+ * True when e2e/run.sh started the service. The run then has the Compose
+ * variables, and a test can look into the container.
+ */
+export const HAS_COMPOSE = process.env.E2E_COMPOSE === '1';
+
+export const NEEDS_COMPOSE = 'needs the Compose service of e2e/run.sh';
+
+export const COMPOSE_SERVICE = 'sandbox-service';
+
+/** Runs `docker compose` for the e2e project and returns its output. */
+export function compose(args: string[]): string {
+  return execFileSync('docker', ['compose', ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'],
     encoding: 'utf8',
   });
 }
 
-export function dockerOutput(args: string[]): string {
-  try {
-    return execFileSync('docker', args, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      encoding: 'utf8',
-    });
-  } catch (err: unknown) {
-    const e = err as { stdout?: unknown; stderr?: unknown };
-    const stdout = e.stdout ? String(e.stdout) : '';
-    const stderr = e.stderr ? String(e.stderr) : '';
-    return `${stdout}\n${stderr}`.trim();
-  }
+/** Runs a shell command in the container of the service, outside every sandbox. */
+export function serviceShell(command: string): string {
+  return compose(['exec', '-T', COMPOSE_SERVICE, 'sh', '-c', command]);
 }
 
-export function e2eProjectDir(): string {
-  return process.env.E2E_PROJECT_DIR || `${process.cwd()}/..`;
-}
-
-export function stopSandboxViaRunner(sandboxId: string): void {
-  if (!process.env.E2E_RUNNER_CONTROL_GRPC_ADDR || !process.env.E2E_RUNNER_API_KEY) {
-    throw new Error('E2E_RUNNER_CONTROL_GRPC_ADDR and E2E_RUNNER_API_KEY must be set');
-  }
-  execFileSync('go', ['run', './cmd/e2e-runnerctl', 'stop', sandboxId], {
-    cwd: e2eProjectDir(),
-    stdio: ['pipe', 'pipe', 'pipe'],
-    encoding: 'utf8',
-    env: { ...process.env },
-  });
-}
-
-// The runner serves TLS with a private CA, so -k here and --no-check-certificate
-// below: these probes only need to reach the unauthenticated endpoints.
-export function scrapeRunnerMetricsAt(addr: string): string {
-  const host = addr.replace(/^https?:\/\//, '');
-  return execFileSync('curl', ['-skf', `https://${host}/metrics`], { encoding: 'utf8' });
-}
-
-export function scrapeRunnerMetrics(): string {
-  if (process.env.E2E_RUNNER_HTTP_ADDR) {
-    return scrapeRunnerMetricsAt(process.env.E2E_RUNNER_HTTP_ADDR);
-  }
-  const runnerContainer = process.env.E2E_RUNNER_CONTAINER_NAME;
-  if (!runnerContainer) {
-    throw new Error('need E2E_RUNNER_HTTP_ADDR or E2E_RUNNER_CONTAINER_NAME for runner metrics');
-  }
-  return execFileSync(
+/** The same as serviceShell, but it does not block the test. */
+export async function serviceShellAsync(command: string): Promise<string> {
+  const { stdout } = await promisify(execFile)(
     'docker',
-    [
-      'exec',
-      runnerContainer,
-      'wget',
-      '-q',
-      '-O',
-      '-',
-      '--no-check-certificate',
-      'https://localhost:8080/metrics',
-    ],
+    ['compose', 'exec', '-T', COMPOSE_SERVICE, 'sh', '-c', command],
     { encoding: 'utf8' },
   );
+  return stdout;
 }
 
-export async function waitRunnerHttpReady(addr: string, deadlineMs = 75_000): Promise<void> {
-  const url = `https://${addr.replace(/^https?:\/\//, '')}/readyz`;
-  const deadline = Date.now() + deadlineMs;
+export type ServiceProcess = { pid: number; command: string };
+
+/**
+ * Every process in the container of the service: the service, the daemons and
+ * the commands of all sandboxes. The image has no ps, so this reads /proc.
+ */
+export function serviceProcesses(): ServiceProcess[] {
+  const out = serviceShell(
+    'for p in /proc/[0-9]*; do echo "${p#/proc/} $(tr "\\0" " " < $p/cmdline 2>/dev/null)"; done',
+  );
+  return out
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '')
+    .map((line) => {
+      const space = line.indexOf(' ');
+      return space < 0
+        ? { pid: Number(line), command: '' }
+        : { pid: Number(line.slice(0, space)), command: line.slice(space + 1) };
+    });
+}
+
+/** The processes whose command line contains text. */
+export const processesWith = (text: string): ServiceProcess[] =>
+  serviceProcesses().filter((process) => process.command.includes(text));
+
+/** The daemon of a sandbox, if it runs. Its command line names the sandbox. */
+export const daemonOf = (id: string): ServiceProcess | undefined =>
+  processesWith(`${sandboxDir(id)}/run/daemon.sock`).find((process) =>
+    process.command.includes('sandbox-daemon'),
+  );
+
+/** The log of the service from the given time on. */
+export function serviceLogSince(since: Date): string {
+  return compose(['logs', '--no-log-prefix', '--since', since.toISOString(), COMPOSE_SERVICE]);
+}
+
+/** Runs `docker inspect` with a format on the container of the service. */
+function inspectService(format: string): string {
+  const id = compose(['ps', '--all', '-q', COMPOSE_SERVICE]).trim();
+  return execFileSync('docker', ['inspect', '--format', format, id], { encoding: 'utf8' }).trim();
+}
+
+/** The IPv4 address of the container of the service on the Compose network. */
+export function serviceAddress(): string {
+  return inspectService('{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}').split(/\s+/)[0];
+}
+
+/** The time of the last start of the container of the service. */
+export function serviceStartedAt(): string {
+  return inspectService('{{.State.StartedAt}}');
+}
+
+/** Waits until /healthz answers. */
+export async function waitForHealthy(timeoutMs = 90_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let last = '';
   while (Date.now() < deadline) {
     try {
-      execFileSync('curl', ['-skf', url], { stdio: 'pipe' });
-      return;
-    } catch {
-      await new Promise((r) => setTimeout(r, 250));
+      const res = await fetch(`${BASE_URL}/healthz`);
+      if (res.ok) return;
+      last = `status ${res.status}`;
+    } catch (err) {
+      last = String(err);
     }
+    await new Promise((r) => setTimeout(r, 250));
   }
-  throw new Error(`runner not ready at ${url} within ${deadlineMs}ms`);
-}
-
-export function restartRunnerForE2E(): void {
-  if (process.env.E2E_RUNNER_CONTAINER_NAME) {
-    execFileSync('docker', ['restart', process.env.E2E_RUNNER_CONTAINER_NAME], { stdio: 'inherit' });
-    return;
-  }
-  const envFile = process.env.E2E_FIRECRACKER_RUNNER_ENV_FILE;
-  if (!envFile) {
-    throw new Error('need E2E_RUNNER_CONTAINER_NAME or E2E_FIRECRACKER_RUNNER_ENV_FILE to restart runner');
-  }
-  const projectDir = e2eProjectDir();
-  execFileSync('bash', [`${projectDir}/e2e/lib/restart-firecracker-runner.sh`], {
-    stdio: 'inherit',
-    env: { ...process.env, E2E_FIRECRACKER_RUNNER_ENV_FILE: envFile },
-  });
-}
-
-export function stopFirecrackerRunnerPid(pid: string, remote?: { ssh: string; sshOpts?: string }): void {
-  if (remote?.ssh) {
-    const sshArgs = remote.sshOpts ? remote.sshOpts.split(/\s+/).filter(Boolean) : [];
-    execFileSync('ssh', [...sshArgs, remote.ssh, 'sudo', 'kill', '-TERM', pid], { stdio: 'pipe' });
-    return;
-  }
-  execFileSync('sudo', ['kill', '-TERM', pid], { stdio: 'pipe' });
-}
-
-export function restartFirecrackerRunnerFromEnvFile(
-  envFile: string,
-  remote?: { ssh: string; sshOpts?: string },
-): void {
-  const projectDir = e2eProjectDir();
-  if (remote?.ssh) {
-    const sshArgs = remote.sshOpts ? remote.sshOpts.split(/\s+/).filter(Boolean) : [];
-    // ssh does not forward the local environment, so the env file path has to
-    // travel inside the remote command.
-    execFileSync(
-      'ssh',
-      [
-        ...sshArgs,
-        remote.ssh,
-        'env',
-        `E2E_FIRECRACKER_RUNNER_ENV_FILE=${envFile}`,
-        'bash',
-        `${projectDir}/e2e/lib/restart-firecracker-runner.sh`,
-      ],
-      { stdio: 'inherit' },
-    );
-    return;
-  }
-  execFileSync('bash', [`${projectDir}/e2e/lib/restart-firecracker-runner.sh`], {
-    stdio: 'inherit',
-    env: { ...process.env, E2E_FIRECRACKER_RUNNER_ENV_FILE: envFile },
-  });
-}
-
-export function innerContainerName(sandboxID: string): string {
-  return `sandbox-${sandboxID.slice(0, 12)}`;
+  throw new Error(`the service did not become healthy within ${timeoutMs}ms: ${last}`);
 }

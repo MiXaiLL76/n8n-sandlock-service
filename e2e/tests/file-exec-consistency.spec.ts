@@ -13,8 +13,13 @@ import {
 /**
  * E2E tests verifying that the file API and exec API operate on the same
  * filesystem — files created through one are visible through the other.
+ *
+ * Every path is below /home/user: the service maps it to the real home of the
+ * sandbox in the file API and in command text, and a sandbox cannot write /tmp.
  */
 test.describe.configure({ mode: 'serial' });
+
+const DIR = '/home/user/consistency';
 
 test.describe('File API and Exec API path consistency', () => {
   let sandboxId: string;
@@ -29,7 +34,7 @@ test.describe('File API and Exec API path consistency', () => {
   });
 
   test('file written via file API is readable via exec', async () => {
-    const path = '/tmp/test-file-api-to-exec.txt';
+    const path = `${DIR}/test-file-api-to-exec.txt`;
     const content = 'hello from file API';
 
     await uploadFile(sandboxId, path, content);
@@ -40,7 +45,7 @@ test.describe('File API and Exec API path consistency', () => {
   });
 
   test('file written via exec is readable via file API', async () => {
-    const path = '/tmp/test-exec-to-file-api.txt';
+    const path = `${DIR}/test-exec-to-file-api.txt`;
     const content = 'hello from exec';
 
     const writeResult = await exec(sandboxId, `echo -n '${content}' > ${path}`);
@@ -50,8 +55,17 @@ test.describe('File API and Exec API path consistency', () => {
     expect(downloaded).toBe(content);
   });
 
+  // The command does not name /home/user, so nothing is mapped in its text:
+  // $HOME alone must lead to the directory the file API calls /home/user.
+  test('file written below $HOME via exec is readable below /home/user via file API', async () => {
+    const writeResult = await exec(sandboxId, `mkdir -p "$HOME/from-home" && echo -n real > "$HOME/from-home/a.txt"`);
+    expect(writeResult).toHaveSucceeded();
+
+    expect(await downloadFile(sandboxId, '/home/user/from-home/a.txt')).toBe('real');
+  });
+
   test('directory created via exec is listable via file API', async () => {
-    const dir = '/tmp/exec-created-dir';
+    const dir = `${DIR}/exec-created-dir`;
 
     const mkdirResult = await exec(sandboxId, `mkdir -p ${dir}/sub && touch ${dir}/sub/a.txt ${dir}/sub/b.txt`);
     expect(mkdirResult).toHaveSucceeded();
@@ -78,7 +92,7 @@ test.describe('File API and Exec API path consistency', () => {
   });
 
   test('file overwritten via exec reflects in file API', async () => {
-    const path = '/tmp/overwrite-test.txt';
+    const path = `${DIR}/overwrite-test.txt`;
 
     await uploadFile(sandboxId, path, 'version 1');
     const v1 = await downloadFile(sandboxId, path);
@@ -90,7 +104,7 @@ test.describe('File API and Exec API path consistency', () => {
   });
 
   test('file deleted via exec is gone from file API', async ({ request }) => {
-    const path = '/tmp/delete-test.txt';
+    const path = `${DIR}/delete-test.txt`;
 
     await uploadFile(sandboxId, path, 'to be deleted');
     // Confirm it exists
@@ -100,8 +114,6 @@ test.describe('File API and Exec API path consistency', () => {
     const rmResult = await exec(sandboxId, `rm -f ${path}`);
     expect(rmResult).toHaveSucceeded();
 
-    // After unlink, some setups (busy CI / overlay) can briefly still serve the file;
-    // poll until the file API observes the delete.
     const noStore = {
       'X-Api-Key': await getApiKey(),
       'Cache-Control': 'no-store',
@@ -124,7 +136,7 @@ test.describe('File API and Exec API path consistency', () => {
   });
 
   test('file API write and exec read agree on multiline content', async () => {
-    const path = '/tmp/multiline-test.txt';
+    const path = `${DIR}/multiline-test.txt`;
     const content = 'line1\nline2\nline3';
 
     await uploadFile(sandboxId, path, content);

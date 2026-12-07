@@ -1,0 +1,20 @@
+# The settings of the service for an e2e run. e2e/run.sh uses this file
+# together with compose.yaml.
+services:
+  sandbox-service:
+    # The .env file of the developer must not change a test run.
+    env_file: !reset []
+    environment:
+      SANDBOX_API_PROVISIONER_KEYS: ${E2E_PROVISIONER_KEY:?run e2e/run.sh}
+      SANDBOX_API_METRICS_ENABLED: "true"
+      # tests/request-limits.spec.ts fills this limit.
+      SANDBOX_RUNNER_MAX_INFLIGHT_PER_SANDBOX: "16"
+      # The tests look for lines of the runtime in the log.
+      SANDBOX_API_LOG_LEVEL: debug
+      SANDBOX_SANDLOCK_NET_DENY_EXEMPT: ${E2E_NET_DENY_EXEMPT:-}
+      # Empty values keep the defaults. The idle phase sets short times.
+      SANDBOX_API_IDLE_STOP_AFTER: ${E2E_IDLE_STOP_AFTER:-}
+      SANDBOX_API_IDLE_DELETE_AFTER: ${E2E_IDLE_DELETE_AFTER:-}
+      SANDBOX_API_IDLE_DELETE_SAFETY_BUFFER: ${E2E_IDLE_DELETE_SAFETY_BUFFER:-}
+      SANDBOX_API_IDLE_SWEEP_INTERVAL: ${E2E_IDLE_SWEEP_INTERVAL:-}
+      SANDBOX_API_ACTIVITY_WRITE_INTERVAL: ${E2E_ACTIVITY_WRITE_INTERVAL:-}

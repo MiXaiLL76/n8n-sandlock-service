@@ -1,45 +1,46 @@
 # End-to-end tests
 
-Playwright drives the HTTP API. Shell scripts start Docker networks, the API, and one or more runners.
-
-## Docker lane
-
-`e2e/run-all.sh` builds the images and SDK once, then runs five phases:
-
-| Phase | Script | Covers |
-| --- | --- | --- |
-| 1 | `run-no-runner.sh` | API only |
-| 2 | `run-two-runners.sh` | Placement and resilience across two runners |
-| 3 | `run.sh` | Full suite, single runner (excludes idle specs) |
-| 4 | `run-idle-ttl.sh` | `sandbox-idle-ttl.spec.ts` and `sandbox-ephemeral.spec.ts` on a dedicated stack with short `SANDBOX_API_IDLE_*` timers |
-| 5 | `run-postgres.sh` | Idle TTL, two-runner placement and multi-pod API specs against Postgres |
-
-`run.sh` also builds `e2e/code-runtime/Dockerfile`, a code sandbox image for e2e tests only, and enables code sandboxes on the API and the runner for the whole run. `code-sandbox.spec.ts` runs only when code sandboxes are enabled (`E2E_CODE_SANDBOXES`). The image holds the code daemon and a small Node.js test runtime. It is not published.
-
-Each script also runs alone. `e2e/run-postgres-multi-pod.sh` fronts two API pods with an nginx gRPC TCP proxy (like a k8s Service) and runs the `@multi-pod-failover` specs, which stop the lead pod and assert runner re-registration and idle sweeping on the survivor.
-
-## Firecracker lane
-
-Needs a Linux host with KVM; from a local machine, `e2e/run-firecracker-azure.sh` provisions an Azure VM, runs the suite over SSH, collects logs on failure and destroys the VM on exit:
+Playwright drives the HTTP API of one service container. `e2e/run.sh` starts the container with Docker Compose (`compose.yaml` plus `e2e/compose.e2e.yaml`), runs the tests and removes the container with its data.
 
 ```bash
-RESOURCE_GROUP=my-resource-group bash e2e/run-firecracker-azure.sh
+bash e2e/run.sh
 ```
 
-The VMs admit SSH only from the public IPv4 of the machine that provisions them; see `infra/README.md`.
+It needs a Linux host that can run the service (see [docs/sandlock.md](../docs/sandlock.md)), Docker with Compose, Node, pnpm and make. Arguments go to `playwright test`, for example `bash e2e/run.sh --grep isolation`.
 
-On the VM:
+## Phases
 
-- `run-firecracker.sh` — full suite (excludes idle specs). Runner on `127.0.0.1:18082`, per-sandbox daemon proxies from `18100`; keep those ranges apart when overriding `RUNNER_ADDR` or `FIRECRACKER_PROXY_PORT_START`.
-- `run-firecracker-idle-ttl.sh` — idle specs on a dedicated stack with its own ports, so it can run back-to-back with the main suite.
+| Phase | Playwright project | Specs | Service settings |
+| --- | --- | --- | --- |
+| 1 | `main` | All specs but the three below | Defaults |
+| 2 | `idle` | `sandbox-idle-ttl`, `sandbox-ephemeral`, `sandbox-stop-wake` | Stop after 3s idle, delete after 15s |
 
-Two runners: Firecracker runners cannot share a host network namespace, so two-runner specs use a control VM (API + runner 1) and a peer VM (runner 2). Provision with `E2E_PEER_VM_ENABLED=true`, then run `run-firecracker-two-runners-azure.sh` from the local machine; it drives both VMs over SSH. The full Azure flow includes this phase.
+The service is made again between the phases. The data volume stays.
 
-## Backend tags
+## Variables
 
-Specs run on both lanes by default. Tag only backend-specific specs (or `describe` blocks) with a marker from `tests/tags.ts`:
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `E2E_COMPOSE_PROJECT` | `sandbox-e2e` | Compose project name. It keeps the run apart from the service of `make up`. |
+| `E2E_PORT` | `18080` | Port of the service on the host. |
+| `E2E_SKIP_BUILD` | unset | `1`: use the image `n8n-sandlock-service:latest` and the SDK build that are there. |
+| `E2E_KEEP` | unset | `1`: leave the service running after the run. |
+| `E2E_SANDBOX_PROXY` | unset | Proxy URL for the commands that need the internet. The tests send it in `env`. Set it when sandboxes have no direct way to the internet. |
+| `E2E_NET_DENY_EXEMPT` | unset | Value of `SANDBOX_SANDLOCK_NET_DENY_EXEMPT`. Set it to the address of the proxy when the proxy is on a private address. |
 
-- `DOCKER_ONLY` (`@docker-only`) — e.g. inner-container recovery, capability policy, xfs disk quota.
-- `FIRECRACKER_ONLY` (`@firecracker-only`) — e.g. rootfs capacity checks.
+The `.env` file of the repository is not used.
 
-Each lane excludes the other's marker via `--grep-invert`.
+## Specs
+
+- `isolation.spec.ts` and `network-isolation.spec.ts` are tables 6 and 7 of [feat_sandlock_testing.md](../feat_sandlock_testing.md). The number of the row is in the name of the test.
+- `service-restart.spec.ts` restarts and kills the service.
+- Tests that look into the container (`docker compose exec`, `docker inspect`) are skipped when `e2e/run.sh` did not start the service.
+- A test with `test.fail()` is a known defect of the service. It is reported as passed while the defect is there, and as failed when the defect is gone.
+
+## Against a service that runs
+
+```bash
+cd e2e && BASE_URL=http://localhost:8080 SANDBOX_API_KEY=<admin key> npx playwright test --project=main
+```
+
+The service needs `SANDBOX_API_METRICS_ENABLED=true`, `SANDBOX_API_PROVISIONER_KEYS=provisioner-test` and `SANDBOX_RUNNER_MAX_INFLIGHT_PER_SANDBOX=16` for all tests to pass.

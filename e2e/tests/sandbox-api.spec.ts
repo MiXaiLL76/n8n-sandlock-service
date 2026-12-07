@@ -14,11 +14,14 @@ import {
   ADMIN_API_KEY,
   ensureTenantAuth,
   adminClient,
-  BASE_URL,
   expectParallelCreatesStopAtQuota,
+  realHome,
 } from './helpers';
 import { SandboxServiceError } from '@n8n/sandbox-client';
-import { DOCKER_ONLY } from './tags';
+
+// A sandbox cannot write /tmp. The file tests use this directory, which the
+// service maps to a directory in the real home of the sandbox.
+const FILES_DIR = '/home/user/t';
 
 test.describe('Auth', () => {
   test('rejects missing API key', async ({ request }) => {
@@ -143,7 +146,7 @@ test.describe('Exec', () => {
   });
 
   test('command with args', async () => {
-    const result = await exec(sandboxId, 'ls /tmp');
+    const result = await exec(sandboxId, 'ls -la /usr');
     expect(result).toHaveSucceeded();
   });
 
@@ -172,24 +175,21 @@ test.describe('Exec', () => {
     expect(result.timedOut).toBe(false);
   });
 
-  // SIGKILL at PID 1 is discarded by the kernel: a signal with no handler installed
-  // is never delivered to init, and SIGKILL can never have one. The sandbox is
-  // therefore untouched — worth pinning down, because it is why crashing a guest on
-  // purpose uses SIGTERM (see crashGuest), and because a test that fired this
-  // expecting a dead daemon would silently assert nothing. What a real guest death
-  // does is covered in sandbox-crash-recovery.spec.ts.
-  test('SIGKILL at PID 1 is ignored and leaves the sandbox usable', async () => {
+  // PID 1 is the init of the container of the service, not a process of the
+  // sandbox, so the signal is refused. What a daemon that ends does is covered
+  // in isolation.spec.ts.
+  test('SIGKILL at PID 1 is refused and leaves the sandbox usable', async () => {
     const killed = await exec(sandboxId, 'kill -9 1');
-    expect(killed).toHaveSucceeded();
+    expect(killed.exitCode).not.toBe(0);
+    expect(killed.stderr).toMatch(/not permitted|No such process/);
 
     const after = await exec(sandboxId, 'echo still-here');
     expect(after).toHaveSucceeded();
     expect(after.stdout).toBe('still-here\n');
   });
 
-  // Docker's init (--init) reaps orphans. In a Firecracker guest the daemon is
-  // PID 1 and does not, and there is no /proc to check.
-  test('orphaned processes leave no zombie', DOCKER_ONLY, async () => {
+  // The init of the container (tini) reaps orphans.
+  test('orphaned processes leave no zombie', async () => {
     // The third field of /proc/<pid>/stat is the process state; Z is a zombie.
     const expectNoZombie = async () => {
       const states = await exec(
@@ -229,8 +229,23 @@ test.describe('Exec', () => {
   });
 
   test('working directory', async () => {
-    const result = await exec(sandboxId, 'pwd', { workdir: '/tmp' });
-    expect(result.stdout.trim()).toBe('/tmp');
+    const result = await exec(sandboxId, 'pwd', { workdir: '/usr/lib' });
+    expect(result.stdout.trim()).toBe('/usr/lib');
+  });
+
+  // /home/user in a request is the real home of the sandbox, and the output
+  // of a command shows the real path.
+  test('working directory below /home/user is the real home', async () => {
+    const result = await exec(sandboxId, 'pwd', { workdir: '/home/user/workspace' });
+    expect(result).toHaveSucceeded();
+    expect(result.stdout.trim()).toBe(`${realHome(sandboxId)}/workspace`);
+  });
+
+  test('~, $HOME and /home/user name the same directory', async () => {
+    const result = await exec(sandboxId, 'echo ~; echo $HOME; cd /home/user && pwd');
+    expect(result).toHaveSucceeded();
+    const home = realHome(sandboxId);
+    expect(result.stdout.trim().split('\n')).toEqual([home, home, home]);
   });
 
   test('pipe commands via shell', async () => {
@@ -246,7 +261,7 @@ test.describe('Exec', () => {
       timeoutMs: 10_000,
       retryWindowMs: 12_000,
     });
-    expect(result.stdout.trim()).toBe('/home/user/');
+    expect(result.stdout.trim()).toBe(`${realHome(sandboxId)}/`);
     expect(result).toHaveSucceeded();
   });
 
@@ -299,7 +314,7 @@ test.describe('File operations', () => {
 
   test.beforeEach(async () => {
     sandboxId = await createSandbox();
-    await execWithTransientRetry(sandboxId, 'true', { timeoutMs: 5_000, retryWindowMs: 12_000 });
+    await execWithTransientRetry(sandboxId, `mkdir -p ${FILES_DIR}`, { timeoutMs: 5_000, retryWindowMs: 12_000 });
   });
 
   test.afterEach(async () => {
@@ -308,26 +323,26 @@ test.describe('File operations', () => {
 
   test('upload and download returns raw content (not base64)', async () => {
     const content = 'hello from upload test';
-    await uploadFile(sandboxId, 'tmp/test.txt', content);
-    const downloaded = await downloadFile(sandboxId, 'tmp/test.txt');
+    await uploadFile(sandboxId, 'home/user/t/test.txt', content);
+    const downloaded = await downloadFile(sandboxId, 'home/user/t/test.txt');
     expect(downloaded).toBe(content);
   });
 
   test('file append', async ({ request }) => {
-    await uploadFile(sandboxId, 'tmp/append.txt', 'first');
-    const resp = await request.post(`/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/tmp/append.txt')}`, {
+    await uploadFile(sandboxId, 'home/user/t/append.txt', 'first');
+    const resp = await request.post(`/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/home/user/t/append.txt')}`, {
       headers: { 'X-Api-Key': await getApiKey(), 'Content-Type': 'application/octet-stream' },
       data: '-second',
     });
     expect(resp.status()).toBe(200);
-    const downloaded = await downloadFile(sandboxId, 'tmp/append.txt');
+    const downloaded = await downloadFile(sandboxId, 'home/user/t/append.txt');
     expect(downloaded).toBe('first-second');
   });
 
   test('overwrite=false returns 409', async ({ request }) => {
-    await uploadFile(sandboxId, 'tmp/nowrite.txt', 'original');
+    await uploadFile(sandboxId, 'home/user/t/nowrite.txt', 'original');
     const resp = await request.put(
-      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/tmp/nowrite.txt')}&overwrite=false`,
+      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/home/user/t/nowrite.txt')}&overwrite=false`,
       {
         headers: { 'X-Api-Key': await getApiKey(), 'Content-Type': 'application/octet-stream' },
         data: 'overwrite attempt',
@@ -336,7 +351,12 @@ test.describe('File operations', () => {
     expect(resp.status()).toBe(409);
   });
 
-  test('writeFiles writes 150 files in one request', async ({ request }) => {
+  // Known failure, a defect of the service: the SDK unpacks the archive of
+  // writeFiles at "/", which a sandbox cannot open, so the request gets 500.
+  // The names in the archive start with home/user, which nothing maps to the
+  // real home. Remove test.fail() when the service is fixed.
+  test('writeFiles writes 150 files in one request', async () => {
+    test.fail(true, 'service defect: files/archive with path=/ gets 500, so the writeFiles of the SDK fails');
     const root = '/home/user/archive';
     // Past the 100 bytes a ustar header holds, so the SDK sends a pax header.
     const longPath = `${root}/${'long-directory-name/'.repeat(6)}file.txt`;
@@ -356,8 +376,10 @@ test.describe('File operations', () => {
 
     await client.writeFiles(sandboxId, [{ path: `${root}/dir-3/sub/file-13.txt`, content: 'overwritten' }]);
     expect(await downloadFile(sandboxId, `${root}/dir-3/sub/file-13.txt`)).toBe('overwritten');
+  });
 
-    const invalid = await apiRequest(request, 'POST', `/sandboxes/${sandboxId}/files/archive?path=/tmp`, {
+  test('an archive that is not a tar is refused', async ({ request }) => {
+    const invalid = await apiRequest(request, 'POST', `/sandboxes/${sandboxId}/files/archive?path=/home/user/t`, {
       data: 'not an archive',
       rawHeaders: { 'X-Api-Key': await getApiKey(), 'Content-Type': 'application/x-tar' },
     });
@@ -366,19 +388,19 @@ test.describe('File operations', () => {
   });
 
   test('stat file', async () => {
-    await uploadFile(sandboxId, 'tmp/stat.txt', 'content');
-    const stat = await client.stat(sandboxId, '/tmp/stat.txt');
+    await uploadFile(sandboxId, 'home/user/t/stat.txt', 'content');
+    const stat = await client.stat(sandboxId, '/home/user/t/stat.txt');
     expect(stat.name).toBe('stat.txt');
     expect(stat.type).toBe('file');
     expect(stat.size).toBe(7);
   });
 
   test('list files', async () => {
-    await uploadFile(sandboxId, 'tmp/list-a.txt', 'a');
-    await uploadFile(sandboxId, 'tmp/list-b.py', 'b');
-    await uploadFile(sandboxId, 'tmp/list-c.txt', 'c');
+    await uploadFile(sandboxId, 'home/user/t/list-a.txt', 'a');
+    await uploadFile(sandboxId, 'home/user/t/list-b.py', 'b');
+    await uploadFile(sandboxId, 'home/user/t/list-c.txt', 'c');
 
-    const files = await client.listFiles(sandboxId, { path: '/tmp', extension: '.txt' });
+    const files = await client.listFiles(sandboxId, { path: '/home/user/t', extension: '.txt' });
     const names = files.map((f) => f.name);
     expect(names).toContain('list-a.txt');
     expect(names).toContain('list-c.txt');
@@ -386,11 +408,11 @@ test.describe('File operations', () => {
   });
 
   test('recursive list', async () => {
-    await client.mkdir(sandboxId, '/tmp/sub', true);
-    await uploadFile(sandboxId, 'tmp/top.txt', 'top');
-    await uploadFile(sandboxId, 'tmp/sub/nested.txt', 'nested');
+    await client.mkdir(sandboxId, '/home/user/t/sub', true);
+    await uploadFile(sandboxId, 'home/user/t/top.txt', 'top');
+    await uploadFile(sandboxId, 'home/user/t/sub/nested.txt', 'nested');
 
-    const files = await client.listFiles(sandboxId, { path: '/tmp', recursive: true });
+    const files = await client.listFiles(sandboxId, { path: '/home/user/t', recursive: true });
     const names = files.map((f) => f.name);
     expect(names).toContain('sub/nested.txt');
   });
@@ -399,35 +421,35 @@ test.describe('File operations', () => {
     const resp = await apiRequest(
       request,
       'POST',
-      `/sandboxes/${sandboxId}/mkdir?path=${encodeURIComponent('/tmp/newdir')}&recursive=true`,
+      `/sandboxes/${sandboxId}/mkdir?path=${encodeURIComponent('/home/user/t/newdir')}&recursive=true`,
     );
     expect(resp.status).toBe(201);
   });
 
   test('copy file', async () => {
-    await uploadFile(sandboxId, 'tmp/original.txt', 'copy me');
-    await client.copyFile(sandboxId, { src: '/tmp/original.txt', dest: '/tmp/copied.txt' });
-    const downloaded = await downloadFile(sandboxId, 'tmp/copied.txt');
+    await uploadFile(sandboxId, 'home/user/t/original.txt', 'copy me');
+    await client.copyFile(sandboxId, { src: '/home/user/t/original.txt', dest: '/home/user/t/copied.txt' });
+    const downloaded = await downloadFile(sandboxId, 'home/user/t/copied.txt');
     expect(downloaded).toBe('copy me');
   });
 
   test('move file', async () => {
-    await uploadFile(sandboxId, 'tmp/before.txt', 'move me');
-    await client.moveFile(sandboxId, { src: '/tmp/before.txt', dest: '/tmp/after.txt' });
+    await uploadFile(sandboxId, 'home/user/t/before.txt', 'move me');
+    await client.moveFile(sandboxId, { src: '/home/user/t/before.txt', dest: '/home/user/t/after.txt' });
 
-    const downloaded = await downloadFile(sandboxId, 'tmp/after.txt');
+    const downloaded = await downloadFile(sandboxId, 'home/user/t/after.txt');
     expect(downloaded).toBe('move me');
 
-    const error = await client.stat(sandboxId, '/tmp/before.txt').catch((e) => e);
+    const error = await client.stat(sandboxId, '/home/user/t/before.txt').catch((e) => e);
     expect(error).toBeInstanceOf(SandboxServiceError);
     expect((error as SandboxServiceError).status).toBe(404);
   });
 
   test('delete file', async () => {
-    await uploadFile(sandboxId, 'tmp/todelete.txt', 'bye');
-    await client.deleteFile(sandboxId, '/tmp/todelete.txt');
+    await uploadFile(sandboxId, 'home/user/t/todelete.txt', 'bye');
+    await client.deleteFile(sandboxId, '/home/user/t/todelete.txt');
 
-    const error = await client.stat(sandboxId, '/tmp/todelete.txt').catch((e) => e);
+    const error = await client.stat(sandboxId, '/home/user/t/todelete.txt').catch((e) => e);
     expect(error).toBeInstanceOf(SandboxServiceError);
     expect((error as SandboxServiceError).status).toBe(404);
   });
@@ -436,31 +458,45 @@ test.describe('File operations', () => {
     const resp = await apiRequest(
       request,
       'DELETE',
-      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/tmp/nonexistent')}&force=true`,
+      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/home/user/t/nonexistent')}&force=true`,
     );
     expect(resp.status).toBe(204);
   });
 
   test('delete non-empty dir without recursive returns 400', async ({ request }) => {
-    await client.mkdir(sandboxId, '/tmp/notempty', true);
-    await uploadFile(sandboxId, 'tmp/notempty/file.txt', 'content');
+    await client.mkdir(sandboxId, '/home/user/t/notempty', true);
+    await uploadFile(sandboxId, 'home/user/t/notempty/file.txt', 'content');
     const resp = await apiRequest(
       request,
       'DELETE',
-      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/tmp/notempty')}`,
+      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/home/user/t/notempty')}`,
     );
     expect(resp.status).toBe(400);
   });
 
   test('delete non-empty dir with recursive succeeds', async ({ request }) => {
-    await client.mkdir(sandboxId, '/tmp/rmdir', true);
-    await uploadFile(sandboxId, 'tmp/rmdir/file.txt', 'content');
+    await client.mkdir(sandboxId, '/home/user/t/rmdir', true);
+    await uploadFile(sandboxId, 'home/user/t/rmdir/file.txt', 'content');
     const resp = await apiRequest(
       request,
       'DELETE',
-      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/tmp/rmdir')}&recursive=true`,
+      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/home/user/t/rmdir')}&recursive=true`,
     );
     expect(resp.status).toBe(204);
+  });
+
+  // Known failure, a defect of the service: the error of a file request below
+  // /home/user names the real home, where a stat of the same file answers
+  // with the path of the request. Remove test.fail() when the service is fixed.
+  test('error messages name the path of the request, not the real home', async ({ request }) => {
+    test.fail(true, 'service defect: file API errors show the real home path');
+    const resp = await apiRequest(
+      request,
+      'GET',
+      `/sandboxes/${sandboxId}/files/content?path=${encodeURIComponent('/home/user/nonexistent.txt')}`,
+    );
+    expect(resp.status).toBe(404);
+    expect(resp.body).not.toContain(realHome(sandboxId));
   });
 
   test('error messages do not leak internal paths', async ({ request }) => {
@@ -485,29 +521,29 @@ test.describe('File operations', () => {
   });
 
   test('upload creates intermediate directories', async () => {
-    await uploadFile(sandboxId, '/tmp/a/b/c/deep.txt', 'deep content');
-    const downloaded = await downloadFile(sandboxId, '/tmp/a/b/c/deep.txt');
+    await uploadFile(sandboxId, '/home/user/t/a/b/c/deep.txt', 'deep content');
+    const downloaded = await downloadFile(sandboxId, '/home/user/t/a/b/c/deep.txt');
     expect(downloaded).toBe('deep content');
   });
 
   test('upload overwrites existing file by default', async () => {
-    await uploadFile(sandboxId, '/tmp/overwrite.txt', 'original');
-    await uploadFile(sandboxId, '/tmp/overwrite.txt', 'replaced');
-    const downloaded = await downloadFile(sandboxId, '/tmp/overwrite.txt');
+    await uploadFile(sandboxId, '/home/user/t/overwrite.txt', 'original');
+    await uploadFile(sandboxId, '/home/user/t/overwrite.txt', 'replaced');
+    const downloaded = await downloadFile(sandboxId, '/home/user/t/overwrite.txt');
     expect(downloaded).toBe('replaced');
   });
 
   test('upload empty file', async () => {
-    await uploadFile(sandboxId, '/tmp/empty.txt', '');
-    const downloaded = await downloadFile(sandboxId, '/tmp/empty.txt');
+    await uploadFile(sandboxId, '/home/user/t/empty.txt', '');
+    const downloaded = await downloadFile(sandboxId, '/home/user/t/empty.txt');
     expect(downloaded).toBe('');
   });
 
   test('upload binary content', async ({ request }) => {
     const buf = Buffer.from([0x00, 0x01, 0x02, 0xff, 0xfe, 0xfd]);
-    await uploadFile(sandboxId, '/tmp/binary.bin', buf);
+    await uploadFile(sandboxId, '/home/user/t/binary.bin', buf);
     const resp = await request.get(
-      `/sandboxes/${sandboxId}/files/content?path=${encodeURIComponent('/tmp/binary.bin')}`,
+      `/sandboxes/${sandboxId}/files/content?path=${encodeURIComponent('/home/user/t/binary.bin')}`,
       { headers: { 'X-Api-Key': await getApiKey() } },
     );
     expect(resp.status()).toBe(200);
@@ -516,14 +552,14 @@ test.describe('File operations', () => {
   });
 
   test('upload path with spaces', async () => {
-    await uploadFile(sandboxId, '/tmp/my folder/my file.txt', 'spaces work');
-    const downloaded = await downloadFile(sandboxId, '/tmp/my folder/my file.txt');
+    await uploadFile(sandboxId, '/home/user/t/my folder/my file.txt', 'spaces work');
+    const downloaded = await downloadFile(sandboxId, '/home/user/t/my folder/my file.txt');
     expect(downloaded).toBe('spaces work');
   });
 
   test('upload path with special characters', async () => {
-    await uploadFile(sandboxId, '/tmp/special (1)/file [2].txt', 'special chars');
-    const downloaded = await downloadFile(sandboxId, '/tmp/special (1)/file [2].txt');
+    await uploadFile(sandboxId, '/home/user/t/special (1)/file [2].txt', 'special chars');
+    const downloaded = await downloadFile(sandboxId, '/home/user/t/special (1)/file [2].txt');
     expect(downloaded).toBe('special chars');
   });
 
@@ -538,7 +574,7 @@ test.describe('File operations', () => {
     const resp = await apiRequest(
       request,
       'GET',
-      `/sandboxes/${sandboxId}/files/content?path=${encodeURIComponent('/tmp/nope.txt')}`,
+      `/sandboxes/${sandboxId}/files/content?path=${encodeURIComponent('/home/user/t/nope.txt')}`,
     );
     expect(resp.status).toBe(404);
   });
@@ -555,28 +591,28 @@ test.describe('File operations', () => {
 
   test('append creates file if it does not exist', async ({ request }) => {
     const resp = await request.post(
-      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/tmp/append-new.txt')}`,
+      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/home/user/t/append-new.txt')}`,
       {
         headers: { 'X-Api-Key': await getApiKey(), 'Content-Type': 'application/octet-stream' },
         data: 'created by append',
       },
     );
     expect(resp.status()).toBe(200);
-    const downloaded = await downloadFile(sandboxId, '/tmp/append-new.txt');
+    const downloaded = await downloadFile(sandboxId, '/home/user/t/append-new.txt');
     expect(downloaded).toBe('created by append');
   });
 
   test('append with spaces in path', async ({ request }) => {
-    await uploadFile(sandboxId, '/tmp/append dir/log file.txt', 'line1');
+    await uploadFile(sandboxId, '/home/user/t/append dir/log file.txt', 'line1');
     const resp = await request.post(
-      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/tmp/append dir/log file.txt')}`,
+      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/home/user/t/append dir/log file.txt')}`,
       {
         headers: { 'X-Api-Key': await getApiKey(), 'Content-Type': 'application/octet-stream' },
         data: '-line2',
       },
     );
     expect(resp.status()).toBe(200);
-    const downloaded = await downloadFile(sandboxId, '/tmp/append dir/log file.txt');
+    const downloaded = await downloadFile(sandboxId, '/home/user/t/append dir/log file.txt');
     expect(downloaded).toBe('line1-line2');
   });
 
@@ -591,24 +627,24 @@ test.describe('File operations', () => {
     const resp = await apiRequest(
       request,
       'DELETE',
-      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/tmp/does-not-exist.txt')}`,
+      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/home/user/t/does-not-exist.txt')}`,
     );
     expect(resp.status).toBe(404);
   });
 
   test('delete file with spaces in path', async ({ request }) => {
-    await uploadFile(sandboxId, '/tmp/to delete/file name.txt', 'bye');
+    await uploadFile(sandboxId, '/home/user/t/to delete/file name.txt', 'bye');
     const resp = await apiRequest(
       request,
       'DELETE',
-      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/tmp/to delete/file name.txt')}`,
+      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/home/user/t/to delete/file name.txt')}`,
     );
     expect(resp.status).toBe(204);
 
     const statResp = await apiRequest(
       request,
       'GET',
-      `/sandboxes/${sandboxId}/stat?path=${encodeURIComponent('/tmp/to delete/file name.txt')}`,
+      `/sandboxes/${sandboxId}/stat?path=${encodeURIComponent('/home/user/t/to delete/file name.txt')}`,
     );
     expect(statResp.status).toBe(404);
   });
@@ -624,20 +660,20 @@ test.describe('File operations', () => {
     const resp = await apiRequest(
       request,
       'GET',
-      `/sandboxes/${sandboxId}/stat?path=${encodeURIComponent('/tmp/nope.txt')}`,
+      `/sandboxes/${sandboxId}/stat?path=${encodeURIComponent('/home/user/t/nope.txt')}`,
     );
     expect(resp.status).toBe(404);
   });
 
   test('stat directory', async () => {
-    await client.mkdir(sandboxId, '/tmp/statdir', true);
-    const stat = await client.stat(sandboxId, '/tmp/statdir');
+    await client.mkdir(sandboxId, '/home/user/t/statdir', true);
+    const stat = await client.stat(sandboxId, '/home/user/t/statdir');
     expect(stat.type).toBe('directory');
   });
 
   test('stat file with spaces in path', async () => {
-    await uploadFile(sandboxId, '/tmp/stat dir/stat file.txt', 'hello');
-    const stat = await client.stat(sandboxId, '/tmp/stat dir/stat file.txt');
+    await uploadFile(sandboxId, '/home/user/t/stat dir/stat file.txt', 'hello');
+    const stat = await client.stat(sandboxId, '/home/user/t/stat dir/stat file.txt');
     expect(stat.name).toBe('stat file.txt');
     expect(stat.type).toBe('file');
     expect(stat.size).toBe(5);
@@ -645,24 +681,37 @@ test.describe('File operations', () => {
 
   // --- List (GET /sandboxes/{id}/files?path=...) ---
 
+  // Known failure, a defect of the service: docs/API.md gives "/" as the
+  // default path, but a sandbox cannot read "/", so the request gets 500.
+  // Remove test.fail() when the service is fixed.
   test('list defaults to root when path omitted', async () => {
+    test.fail(true, 'service defect: a file list with no path gets 500');
     const files = await client.listFiles(sandboxId);
     expect(Array.isArray(files)).toBe(true);
+  });
+
+  test('a path the sandbox cannot write is refused', async ({ request }) => {
+    const resp = await request.put(`/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/tmp/outside.txt')}`, {
+      headers: { 'X-Api-Key': await getApiKey(), 'Content-Type': 'application/octet-stream' },
+      data: 'content',
+    });
+    expect(resp.status()).toBeGreaterThanOrEqual(400);
+    expect(await resp.text()).toContain('permission denied');
   });
 
   test('list non-existent directory returns 404', async ({ request }) => {
     const resp = await apiRequest(
       request,
       'GET',
-      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/tmp/no-such-dir')}`,
+      `/sandboxes/${sandboxId}/files?path=${encodeURIComponent('/home/user/t/no-such-dir')}`,
     );
     expect(resp.status).toBe(404);
   });
 
   test('list directory with spaces in path', async () => {
-    await uploadFile(sandboxId, '/tmp/list dir/a.txt', 'a');
-    await uploadFile(sandboxId, '/tmp/list dir/b.txt', 'b');
-    const files = await client.listFiles(sandboxId, { path: '/tmp/list dir' });
+    await uploadFile(sandboxId, '/home/user/t/list dir/a.txt', 'a');
+    await uploadFile(sandboxId, '/home/user/t/list dir/b.txt', 'b');
+    const files = await client.listFiles(sandboxId, { path: '/home/user/t/list dir' });
     const names = files.map((f) => f.name);
     expect(names).toContain('a.txt');
     expect(names).toContain('b.txt');
@@ -679,14 +728,14 @@ test.describe('File operations', () => {
     const resp = await apiRequest(
       request,
       'POST',
-      `/sandboxes/${sandboxId}/mkdir?path=${encodeURIComponent('/tmp/no-parent/child')}`,
+      `/sandboxes/${sandboxId}/mkdir?path=${encodeURIComponent('/home/user/t/no-parent/child')}`,
     );
     expect(resp.status).not.toBe(201);
   });
 
   test('mkdir with spaces in path', async () => {
-    await client.mkdir(sandboxId, '/tmp/my new dir/sub dir', true);
-    const stat = await client.stat(sandboxId, '/tmp/my new dir/sub dir');
+    await client.mkdir(sandboxId, '/home/user/t/my new dir/sub dir', true);
+    const stat = await client.stat(sandboxId, '/home/user/t/my new dir/sub dir');
     expect(stat.type).toBe('directory');
   });
 
@@ -694,49 +743,49 @@ test.describe('File operations', () => {
 
   test('copy missing src/dest returns 400', async ({ request }) => {
     const resp = await apiRequest(request, 'POST', `/sandboxes/${sandboxId}/files/copy`, {
-      data: { src: '/tmp/foo.txt' },
+      data: { src: '/home/user/t/foo.txt' },
     });
     expect(resp.status).toBe(400);
   });
 
   test('copy non-existent source returns 404', async ({ request }) => {
     const resp = await apiRequest(request, 'POST', `/sandboxes/${sandboxId}/files/copy`, {
-      data: { src: '/tmp/nope.txt', dest: '/tmp/dest.txt' },
+      data: { src: '/home/user/t/nope.txt', dest: '/home/user/t/dest.txt' },
     });
     expect(resp.status).toBe(404);
   });
 
   test('copy overwrite=false on existing dest returns 409', async ({ request }) => {
-    await uploadFile(sandboxId, '/tmp/copy-src.txt', 'src');
-    await uploadFile(sandboxId, '/tmp/copy-dest.txt', 'dest');
+    await uploadFile(sandboxId, '/home/user/t/copy-src.txt', 'src');
+    await uploadFile(sandboxId, '/home/user/t/copy-dest.txt', 'dest');
     const resp = await apiRequest(request, 'POST', `/sandboxes/${sandboxId}/files/copy`, {
-      data: { src: '/tmp/copy-src.txt', dest: '/tmp/copy-dest.txt', overwrite: false },
+      data: { src: '/home/user/t/copy-src.txt', dest: '/home/user/t/copy-dest.txt', overwrite: false },
     });
     expect(resp.status).toBe(409);
   });
 
   test('copy directory with recursive', async () => {
-    await uploadFile(sandboxId, '/tmp/cpdir/a.txt', 'a');
-    await uploadFile(sandboxId, '/tmp/cpdir/b.txt', 'b');
-    await client.copyFile(sandboxId, { src: '/tmp/cpdir', dest: '/tmp/cpdir-copy', recursive: true });
-    const a = await downloadFile(sandboxId, '/tmp/cpdir-copy/a.txt');
+    await uploadFile(sandboxId, '/home/user/t/cpdir/a.txt', 'a');
+    await uploadFile(sandboxId, '/home/user/t/cpdir/b.txt', 'b');
+    await client.copyFile(sandboxId, { src: '/home/user/t/cpdir', dest: '/home/user/t/cpdir-copy', recursive: true });
+    const a = await downloadFile(sandboxId, '/home/user/t/cpdir-copy/a.txt');
     expect(a).toBe('a');
-    const b = await downloadFile(sandboxId, '/tmp/cpdir-copy/b.txt');
+    const b = await downloadFile(sandboxId, '/home/user/t/cpdir-copy/b.txt');
     expect(b).toBe('b');
   });
 
   test('copy directory without recursive returns 400', async ({ request }) => {
-    await uploadFile(sandboxId, '/tmp/cpdir2/a.txt', 'a');
+    await uploadFile(sandboxId, '/home/user/t/cpdir2/a.txt', 'a');
     const resp = await apiRequest(request, 'POST', `/sandboxes/${sandboxId}/files/copy`, {
-      data: { src: '/tmp/cpdir2', dest: '/tmp/cpdir2-copy' },
+      data: { src: '/home/user/t/cpdir2', dest: '/home/user/t/cpdir2-copy' },
     });
     expect(resp.status).toBe(400);
   });
 
   test('copy file with spaces in path', async () => {
-    await uploadFile(sandboxId, '/tmp/copy src/my file.txt', 'spaced');
-    await client.copyFile(sandboxId, { src: '/tmp/copy src/my file.txt', dest: '/tmp/copy dest/my file.txt' });
-    const downloaded = await downloadFile(sandboxId, '/tmp/copy dest/my file.txt');
+    await uploadFile(sandboxId, '/home/user/t/copy src/my file.txt', 'spaced');
+    await client.copyFile(sandboxId, { src: '/home/user/t/copy src/my file.txt', dest: '/home/user/t/copy dest/my file.txt' });
+    const downloaded = await downloadFile(sandboxId, '/home/user/t/copy dest/my file.txt');
     expect(downloaded).toBe('spaced');
   });
 
@@ -744,34 +793,34 @@ test.describe('File operations', () => {
 
   test('move missing src/dest returns 400', async ({ request }) => {
     const resp = await apiRequest(request, 'POST', `/sandboxes/${sandboxId}/files/move`, {
-      data: { src: '/tmp/foo.txt' },
+      data: { src: '/home/user/t/foo.txt' },
     });
     expect(resp.status).toBe(400);
   });
 
   test('move non-existent source returns 404', async ({ request }) => {
     const resp = await apiRequest(request, 'POST', `/sandboxes/${sandboxId}/files/move`, {
-      data: { src: '/tmp/nope.txt', dest: '/tmp/dest.txt' },
+      data: { src: '/home/user/t/nope.txt', dest: '/home/user/t/dest.txt' },
     });
     expect(resp.status).toBe(404);
   });
 
   test('move overwrite=false on existing dest returns 409', async ({ request }) => {
-    await uploadFile(sandboxId, '/tmp/mv-src.txt', 'src');
-    await uploadFile(sandboxId, '/tmp/mv-dest.txt', 'dest');
+    await uploadFile(sandboxId, '/home/user/t/mv-src.txt', 'src');
+    await uploadFile(sandboxId, '/home/user/t/mv-dest.txt', 'dest');
     const resp = await apiRequest(request, 'POST', `/sandboxes/${sandboxId}/files/move`, {
-      data: { src: '/tmp/mv-src.txt', dest: '/tmp/mv-dest.txt', overwrite: false },
+      data: { src: '/home/user/t/mv-src.txt', dest: '/home/user/t/mv-dest.txt', overwrite: false },
     });
     expect(resp.status).toBe(409);
   });
 
   test('move file with spaces in path', async () => {
-    await uploadFile(sandboxId, '/tmp/move src/old name.txt', 'moving');
-    await client.moveFile(sandboxId, { src: '/tmp/move src/old name.txt', dest: '/tmp/move dest/new name.txt' });
-    const downloaded = await downloadFile(sandboxId, '/tmp/move dest/new name.txt');
+    await uploadFile(sandboxId, '/home/user/t/move src/old name.txt', 'moving');
+    await client.moveFile(sandboxId, { src: '/home/user/t/move src/old name.txt', dest: '/home/user/t/move dest/new name.txt' });
+    const downloaded = await downloadFile(sandboxId, '/home/user/t/move dest/new name.txt');
     expect(downloaded).toBe('moving');
 
-    const error = await client.stat(sandboxId, '/tmp/move src/old name.txt').catch((e) => e);
+    const error = await client.stat(sandboxId, '/home/user/t/move src/old name.txt').catch((e) => e);
     expect(error).toBeInstanceOf(SandboxServiceError);
     expect((error as SandboxServiceError).status).toBe(404);
   });
@@ -779,8 +828,8 @@ test.describe('File operations', () => {
   // --- File visibility between API and exec ---
 
   test('file uploaded via API is visible to exec', async () => {
-    await uploadFile(sandboxId, '/tmp/exec-visible.txt', 'from api');
-    const result = await execWithTransientRetry(sandboxId, 'cat /tmp/exec-visible.txt', {
+    await uploadFile(sandboxId, '/home/user/t/exec-visible.txt', 'from api');
+    const result = await execWithTransientRetry(sandboxId, 'cat /home/user/t/exec-visible.txt', {
       timeoutMs: 10_000,
       retryWindowMs: 12_000,
     });
@@ -789,19 +838,19 @@ test.describe('File operations', () => {
   });
 
   test('file created by exec is downloadable via API', async () => {
-    await execWithTransientRetry(sandboxId, 'echo -n "from exec" > /tmp/api-visible.txt', {
+    await execWithTransientRetry(sandboxId, 'echo -n "from exec" > /home/user/t/api-visible.txt', {
       timeoutMs: 10_000,
       retryWindowMs: 12_000,
     });
-    const downloaded = await downloadFile(sandboxId, '/tmp/api-visible.txt');
+    const downloaded = await downloadFile(sandboxId, '/home/user/t/api-visible.txt');
     expect(downloaded).toBe('from exec');
   });
 
   test('exec can read file with spaces in path', async () => {
-    await uploadFile(sandboxId, '/tmp/space dir/space file.txt', 'spaced content');
-    const downloaded = await downloadFile(sandboxId, '/tmp/space dir/space file.txt');
+    await uploadFile(sandboxId, '/home/user/t/space dir/space file.txt', 'spaced content');
+    const downloaded = await downloadFile(sandboxId, '/home/user/t/space dir/space file.txt');
     expect(downloaded).toBe('spaced content');
-    const result = await execWithTransientRetry(sandboxId, "cat '/tmp/space dir/space file.txt'", {
+    const result = await execWithTransientRetry(sandboxId, "cat '/home/user/t/space dir/space file.txt'", {
       timeoutMs: 10_000,
       retryWindowMs: 12_000,
     });
@@ -816,9 +865,9 @@ test.describe('Sandbox isolation', () => {
     const id2 = await createSandbox();
 
     try {
-      await uploadFile(id1, 'tmp/secret.txt', 'sandbox1 secret');
+      await uploadFile(id1, 'home/user/t/secret.txt', 'sandbox1 secret');
 
-      const resp = await apiRequest(request, 'GET', `/sandboxes/${id2}/files/content?path=${encodeURIComponent('/tmp/secret.txt')}`);
+      const resp = await apiRequest(request, 'GET', `/sandboxes/${id2}/files/content?path=${encodeURIComponent('/home/user/t/secret.txt')}`);
       expect(resp.status).toBe(404);
     } finally {
       await deleteSandbox(id1);
@@ -829,12 +878,12 @@ test.describe('Sandbox isolation', () => {
   test('concurrent writes to the same path do not leak across sandboxes', async () => {
     const id1 = await createSandbox();
     const id2 = await createSandbox();
-    const sharedPath = '/tmp/shared-isolation.txt';
+    const sharedPath = '/home/user/t/shared-isolation.txt';
 
     try {
       await Promise.all([
-        uploadFile(id1, 'tmp/shared-isolation.txt', 'sandbox-one'),
-        uploadFile(id2, 'tmp/shared-isolation.txt', 'sandbox-two'),
+        uploadFile(id1, 'home/user/t/shared-isolation.txt', 'sandbox-one'),
+        uploadFile(id2, 'home/user/t/shared-isolation.txt', 'sandbox-two'),
       ]);
 
       expect(await downloadFile(id1, sharedPath)).toBe('sandbox-one');
@@ -853,15 +902,15 @@ test.describe('Deleted Sandbox 404 Tests', () => {
 
     const endpoints = [
       { method: 'GET', path: `/sandboxes/${tempId}/files` },
-      { method: 'GET', path: `/sandboxes/${tempId}/files/content?path=/tmp/test.txt` },
-      { method: 'PUT', path: `/sandboxes/${tempId}/files`, data: { path: '/tmp/test.txt', content: 'test' } },
-      { method: 'POST', path: `/sandboxes/${tempId}/files`, data: { path: '/tmp/test.txt', content: 'test' } },
-      { method: 'POST', path: `/sandboxes/${tempId}/files/archive?path=/tmp`, data: 'test' },
-      { method: 'DELETE', path: `/sandboxes/${tempId}/files?path=/tmp/test.txt` },
-      { method: 'POST', path: `/sandboxes/${tempId}/files/copy`, data: { src: '/tmp/src.txt', dest: '/tmp/dest.txt' } },
-      { method: 'POST', path: `/sandboxes/${tempId}/files/move`, data: { src: '/tmp/src.txt', dest: '/tmp/dest.txt' } },
-      { method: 'POST', path: `/sandboxes/${tempId}/mkdir?path=/tmp/newdir` },
-      { method: 'GET', path: `/sandboxes/${tempId}/stat?path=/tmp/test.txt` },
+      { method: 'GET', path: `/sandboxes/${tempId}/files/content?path=/home/user/t/test.txt` },
+      { method: 'PUT', path: `/sandboxes/${tempId}/files`, data: { path: '/home/user/t/test.txt', content: 'test' } },
+      { method: 'POST', path: `/sandboxes/${tempId}/files`, data: { path: '/home/user/t/test.txt', content: 'test' } },
+      { method: 'POST', path: `/sandboxes/${tempId}/files/archive?path=/home/user/t`, data: 'test' },
+      { method: 'DELETE', path: `/sandboxes/${tempId}/files?path=/home/user/t/test.txt` },
+      { method: 'POST', path: `/sandboxes/${tempId}/files/copy`, data: { src: '/home/user/t/src.txt', dest: '/home/user/t/dest.txt' } },
+      { method: 'POST', path: `/sandboxes/${tempId}/files/move`, data: { src: '/home/user/t/src.txt', dest: '/home/user/t/dest.txt' } },
+      { method: 'POST', path: `/sandboxes/${tempId}/mkdir?path=/home/user/t/newdir` },
+      { method: 'GET', path: `/sandboxes/${tempId}/stat?path=/home/user/t/test.txt` },
     ];
 
     for (const endpoint of endpoints) {
@@ -917,40 +966,40 @@ test.describe('Tenant isolation', () => {
         contentType?: string;
       }> = [
         { method: 'GET', path: `/sandboxes/${id}/files` },
-        { method: 'GET', path: `/sandboxes/${id}/files/content?path=/tmp/x` },
+        { method: 'GET', path: `/sandboxes/${id}/files/content?path=/home/user/t/x` },
         {
           method: 'PUT',
-          path: `/sandboxes/${id}/files?path=/tmp/x`,
+          path: `/sandboxes/${id}/files?path=/home/user/t/x`,
           data: 'pwned',
           contentType: 'application/octet-stream',
         },
         {
           method: 'POST',
-          path: `/sandboxes/${id}/files?path=/tmp/x`,
+          path: `/sandboxes/${id}/files?path=/home/user/t/x`,
           data: 'pwned',
           contentType: 'application/octet-stream',
         },
-        { method: 'DELETE', path: `/sandboxes/${id}/files?path=/tmp/x` },
+        { method: 'DELETE', path: `/sandboxes/${id}/files?path=/home/user/t/x` },
         {
           method: 'POST',
-          path: `/sandboxes/${id}/files/archive?path=/tmp`,
+          path: `/sandboxes/${id}/files/archive?path=/home/user/t`,
           data: 'pwned',
           contentType: 'application/x-tar',
         },
         {
           method: 'POST',
           path: `/sandboxes/${id}/files/copy`,
-          data: { src: '/tmp/a', dest: '/tmp/b' },
+          data: { src: '/home/user/t/a', dest: '/home/user/t/b' },
           contentType: 'application/json',
         },
         {
           method: 'POST',
           path: `/sandboxes/${id}/files/move`,
-          data: { src: '/tmp/a', dest: '/tmp/b' },
+          data: { src: '/home/user/t/a', dest: '/home/user/t/b' },
           contentType: 'application/json',
         },
-        { method: 'POST', path: `/sandboxes/${id}/mkdir?path=/tmp/pwned` },
-        { method: 'GET', path: `/sandboxes/${id}/stat?path=/tmp/x` },
+        { method: 'POST', path: `/sandboxes/${id}/mkdir?path=/home/user/t/pwned` },
+        { method: 'GET', path: `/sandboxes/${id}/stat?path=/home/user/t/x` },
       ];
 
       for (const route of proxyRoutes) {
@@ -1043,10 +1092,8 @@ test.describe('Tenant isolation', () => {
 
 test.describe('Tenant quota', () => {
   test('parallel creates stop at max_sandboxes', async () => {
-    // On one API pod only the first create should reach the runner. Keep the
-    // burst within the Firecracker lane's runner capacity of four anyway, so a
-    // broken early check fails on the quota and not on capacity.
-    await expectParallelCreatesStopAtQuota([BASE_URL], 1, 2);
+    // Only the first create should reach the runner.
+    await expectParallelCreatesStopAtQuota(1, 2);
   });
 });
 

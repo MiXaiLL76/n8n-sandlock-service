@@ -11,7 +11,8 @@ import {
 
 // Delays (ms) between sending POST /sandboxes and hanging up, tried in order.
 // The hang-up has to happen while the runner is still building the sandbox.
-// Creates take ~0.7-0.9s, so 150ms is normally enough; if the API answers
+// A create copies the home template and takes more than a second, so 150ms
+// is normally enough; if the API answers
 // before the hang-up, the next shorter delay is tried. Below 20ms the hang-up
 // may land before the API has even called the runner, so if every delay is
 // answered the test fails rather than pretending it tested anything.
