@@ -11,6 +11,7 @@ package sandlock
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -19,12 +20,16 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 	sandlockpolicy "github.com/mixaill76/n8n-sandlock-service/internal/sandlock"
 )
 
 const (
 	codeRuntimesFileName = "runtimes.json"
+	// maxCodeMemoryMB bounds the memory of a code sandbox and the overhead,
+	// so their sum cannot overflow.
+	maxCodeMemoryMB = math.MaxInt32
 	// maxCodeDaemonConcurrency is the most lanes the code daemon accepts.
 	maxCodeDaemonConcurrency = 32
 )
@@ -37,6 +42,8 @@ type codeMeta struct {
 	MemoryMB       int64 `json:"memory_mb"`
 	MaxConcurrency int   `json:"max_concurrency"`
 }
+
+var errNoCodeRuntime = errors.New("a code sandbox must name its runtime")
 
 // waitFunc waits until a new daemon serves. It stops when exited closes.
 type waitFunc func(ctx context.Context, sandboxID string, exited <-chan struct{}) error
@@ -89,7 +96,27 @@ func (r *Runtime) newCodeMeta(options *runnerruntime.CodeOptions) (*codeMeta, er
 	if !known {
 		return nil, fmt.Errorf("%w: the image has no runtime %q", runnerruntime.ErrCodeSandboxesUnsupported, options.Runtime)
 	}
-	return &codeMeta{Runtime: options.Runtime, MemoryMB: options.MemoryMB, MaxConcurrency: options.MaxConcurrency}, nil
+	code := &codeMeta{
+		Runtime:        options.Runtime,
+		MemoryMB:       options.MemoryMB,
+		MaxConcurrency: min(max(options.MaxConcurrency, 1), maxCodeDaemonConcurrency),
+	}
+	if err := code.check(); err != nil {
+		return nil, fmt.Errorf("%w: %w", runnerruntime.ErrInvalidCreateRequest, err)
+	}
+	return code, nil
+}
+
+// check refuses values that give a code sandbox no memory limit. The create
+// checks them first, and the file meta.json can hold anything.
+func (c codeMeta) check() error {
+	if c.MemoryMB < codetask.MinSandboxMemoryMB || c.MemoryMB > maxCodeMemoryMB {
+		return fmt.Errorf("memory of a code sandbox must be %d to %d MB, got %d", codetask.MinSandboxMemoryMB, maxCodeMemoryMB, c.MemoryMB)
+	}
+	if c.Runtime == "" {
+		return errNoCodeRuntime
+	}
+	return nil
 }
 
 // buildCodeSandbox makes the directory of a code sandbox. It starts no
@@ -132,6 +159,7 @@ func (r *Runtime) codeSpec(managed *sandbox, socket string) sandlockpolicy.Spec 
 	environment["CODE_DAEMON_WORK_DIR"] = work
 	environment["CODE_DAEMON_RUNTIMES_FILE"] = r.config.codeRuntimesFile()
 	environment["CODE_DAEMON_RUNTIME"] = code.Runtime
+	// Clamped again: an adopted sandbox has the value of its meta.json.
 	environment["CODE_DAEMON_MAX_CONCURRENCY"] = strconv.Itoa(min(max(code.MaxConcurrency, 1), maxCodeDaemonConcurrency))
 
 	spec := sandlockpolicy.Spec{

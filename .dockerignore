@@ -8,6 +8,7 @@ docs
 e2e
 node_modules
 **/node_modules
+code-runtime/**/*.test.cjs
 playground
 sdk
 sandlock.zip

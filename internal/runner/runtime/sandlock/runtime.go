@@ -30,6 +30,8 @@ import (
 	sandlockpolicy "github.com/mixaill76/n8n-sandlock-service/internal/sandlock"
 )
 
+var errShuttingDown = errors.New("the runtime is shutting down")
+
 // stopTimeout is how long the runtime waits for a killed sandbox to end.
 const stopTimeout = 30 * time.Second
 
@@ -82,6 +84,8 @@ type Runtime struct {
 
 	mutex         sync.Mutex
 	sandboxesByID map[string]*sandbox
+	// closing is set by Shutdown. No sandbox starts after it.
+	closing bool
 	// errPrepare is why the runtime cannot serve, set by Prepare.
 	errPrepare error
 	prepared   bool
@@ -184,6 +188,12 @@ func (r *Runtime) adoptSandboxes() error {
 		if err != nil {
 			slog.Error("sandbox directory with unreadable metadata is not adopted", "path", directory, "error", err)
 			continue
+		}
+		if stored.Code != nil {
+			if err := stored.Code.check(); err != nil {
+				slog.Error("code sandbox directory with metadata that is not valid is not adopted", "path", directory, "error", err)
+				continue
+			}
 		}
 		if _, known := r.sandboxesByID[entry.Name()]; !known {
 			r.sandboxesByID[entry.Name()] = &sandbox{id: entry.Name(), directory: directory, meta: stored}
@@ -459,6 +469,7 @@ func (r *Runtime) DeleteSandbox(ctx context.Context, sandboxID string) error {
 // Shutdown ends every running sandbox. The files stay.
 func (r *Runtime) Shutdown(ctx context.Context) {
 	r.mutex.Lock()
+	r.closing = true
 	all := make([]*sandbox, 0, len(r.sandboxesByID))
 	for _, managed := range r.sandboxesByID {
 		all = append(all, managed)
@@ -494,10 +505,20 @@ func (r *Runtime) startDaemon(ctx context.Context, managed *sandbox) error {
 	}
 	exited := make(chan struct{})
 	r.mutex.Lock()
-	managed.process, managed.exited, managed.stopRequested = process, exited, false
+	closing := r.closing
+	managed.process, managed.exited, managed.stopRequested = process, exited, closing
 	managed.token = token
 	r.mutex.Unlock()
 	go r.watch(managed, process, exited)
+	// Shutdown already made its list of sandboxes to stop, so it does not
+	// stop this one.
+	if closing {
+		if err := process.Kill(); err != nil {
+			slog.Warn("kill a sandbox that started at shutdown", "sandbox_id", managed.id, "error", err)
+		}
+		<-exited
+		return errShuttingDown
+	}
 
 	if err := wait(ctx, managed.id, exited); err != nil {
 		stopContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)

@@ -169,14 +169,11 @@ func (c Config) validate() error {
 	}
 	// A grant that contains the data dir opens the database and every
 	// sandbox to every sandbox.
-	granted := append(sandlockpolicy.SystemReadablePaths(), c.readablePaths()...)
-	for _, path := range append(granted, c.CodeRuntimeDir) {
-		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
-			return fmt.Errorf("readable path %q must be an absolute path in its shortest form, and not /", path)
-		}
-		if sandlockpolicy.PathWithin(c.DataDir, path) || sandlockpolicy.PathWithin(path, c.DataDir) {
-			return fmt.Errorf("readable path %q and data dir %q must not contain each other", path, c.DataDir)
-		}
+	if err := c.CheckGrantsStayOutOf(c.DataDir); err != nil {
+		return err
+	}
+	if c.CodeMemoryOverheadMB > maxCodeMemoryMB {
+		return fmt.Errorf("SANDBOX_SANDLOCK_CODE_MEMORY_OVERHEAD_MB must be at most %d", maxCodeMemoryMB)
 	}
 	// The longest sandbox ID sets the longest socket path.
 	longest := socketPath(sandboxDirectory(c.DataDir, strings.Repeat("x", maxSandboxIDBytes)))
@@ -185,6 +182,23 @@ func (c Config) validate() error {
 	}
 	if err := c.Network.Validate(); err != nil {
 		return fmt.Errorf("sandlock network policy: %w", err)
+	}
+	return nil
+}
+
+// CheckGrantsStayOutOf checks that no read grant of a sandbox contains
+// directory or is in it. Call it for each directory that holds data of the
+// service: a grant there opens the database or every sandbox to every
+// sandbox.
+func (c Config) CheckGrantsStayOutOf(directory string) error {
+	granted := append(sandlockpolicy.SystemReadablePaths(), c.readablePaths()...)
+	for _, path := range append(granted, c.CodeRuntimeDir) {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+			return fmt.Errorf("readable path %q must be an absolute path in its shortest form, and not /", path)
+		}
+		if sandlockpolicy.PathWithin(directory, path) || sandlockpolicy.PathWithin(path, directory) {
+			return fmt.Errorf("readable path %q and data dir %q must not contain each other", path, directory)
+		}
 	}
 	return nil
 }

@@ -62,6 +62,10 @@ func run(logLevel *slog.LevelVar) error {
 	if err != nil {
 		return err
 	}
+	// The database can be in another directory than the sandboxes.
+	if err := runtimeConfig.CheckGrantsStayOutOf(cfg.DataDir); err != nil {
+		return err
+	}
 	runtimeConfig.ServicePorts = servicePorts(cfg.ListenAddr, cfg.MetricsListenAddr)
 	if runnerConfig.CodeSandboxesEnabled {
 		runtimeConfig.CodeCPUPercent = runnerConfig.CodeCPUPercent

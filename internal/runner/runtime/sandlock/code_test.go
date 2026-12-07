@@ -207,3 +207,81 @@ func TestCodeSandboxDeleteRemovesEverything(t *testing.T) {
 		t.Error("the code daemon was not killed")
 	}
 }
+
+func TestCodeSandboxWithMetadataThatIsNotValidIsNotAdopted(t *testing.T) {
+	h := newCodeHarness(t, nil)
+	h.create(t, firstID, codeOptions("n8n-js", 2))
+	h.create(t, secondID, codeOptions("n8n-js", 2))
+	h.Shutdown(t.Context())
+
+	// A memory value that would give the sandbox no limit.
+	directory := sandboxDirectory(h.config.DataDir, secondID)
+	changed := meta{BlockEgress: true, Code: &codeMeta{Runtime: "n8n-js", MemoryMB: -1, MaxConcurrency: 2}}
+	if err := writeMeta(directory, changed); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted := newHarness(t, func(config *Config) { *config = h.config })
+	if ids := restarted.SandboxIDs(); !slices.Equal(ids, []string{firstID}) {
+		t.Fatalf("adopted %v", ids)
+	}
+	if _, err := os.Stat(directory); err != nil {
+		t.Errorf("the files of the sandbox that was not adopted are gone: %v", err)
+	}
+}
+
+func TestCodeSandboxCreateBoundsItsValues(t *testing.T) {
+	h := newCodeHarness(t, nil)
+	h.create(t, firstID, codeOptions("n8n-js", 1_000_000))
+	stored, err := readMeta(sandboxDirectory(h.config.DataDir, firstID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Code.MaxConcurrency != maxCodeDaemonConcurrency {
+		t.Errorf("stored concurrency = %d", stored.Code.MaxConcurrency)
+	}
+	for _, memory := range []int64{0, -5, 63, maxCodeMemoryMB + 1} {
+		options := codeOptions("n8n-js", 1)
+		options.CodeOpts.MemoryMB = memory
+		if _, err := h.CreateSandbox(t.Context(), secondID, options); !errors.Is(err, runnerruntime.ErrInvalidCreateRequest) {
+			t.Errorf("memory %d: %v", memory, err)
+		}
+	}
+}
+
+func TestNoSandboxStartsAfterShutdown(t *testing.T) {
+	h := newCodeHarness(t, nil)
+	h.create(t, firstID, codeOptions("n8n-js", 1))
+	h.Shutdown(t.Context())
+	if _, err := h.EnsureSandboxRunning(t.Context(), firstID); !errors.Is(err, errShuttingDown) {
+		t.Fatalf("wake after shutdown: %v", err)
+	}
+	select {
+	case <-h.lastProcess().done:
+	default:
+		t.Error("the process that started at shutdown was not killed")
+	}
+	if _, err := h.DaemonURL(t.Context(), firstID); !errors.Is(err, runnerruntime.ErrSandboxNotRunning) {
+		t.Errorf("the sandbox runs after shutdown: %v", err)
+	}
+}
+
+func TestGrantsStayOutOfTheDatabaseDirectory(t *testing.T) {
+	skipUnlessLinux(t)
+	config := Config{
+		DataDir: "/var/lib/sandboxes", TemplateDir: "/opt/sandbox/template", DaemonPath: "/usr/local/bin/sandbox-daemon",
+		CodeDaemonPath: "/usr/local/bin/code-daemon", CodeRuntimeDir: "/srv/service/code-runtime",
+		ReadablePaths: []string{"/srv/extra"},
+	}
+	if err := config.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, database := range []string{"/srv/service", "/srv/service/code-runtime/db", "/srv/extra/db", "/srv", "/usr/share/db"} {
+		if err := config.CheckGrantsStayOutOf(database); err == nil {
+			t.Errorf("database directory %s was accepted", database)
+		}
+	}
+	if err := config.CheckGrantsStayOutOf("/var/lib/sandbox-api"); err != nil {
+		t.Errorf("a directory outside the grants: %v", err)
+	}
+}
