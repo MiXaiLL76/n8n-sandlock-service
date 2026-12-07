@@ -118,7 +118,7 @@ func HandleExec(ctx context.Context, command string, env []string, workdir strin
 	}()
 
 	processState, waitErr := cmd.Process.Wait()
-	commandReaped(cmd.Process.Pid)
+	commandReaped(cmd.Process)
 	close(processDone) // unblock the kill goroutine if ctx was not cancelled
 
 	// Reap the shell process first, then give stdout/stderr readers a brief

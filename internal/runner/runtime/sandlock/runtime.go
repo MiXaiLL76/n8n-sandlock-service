@@ -515,8 +515,13 @@ func (r *Runtime) startDaemon(ctx context.Context, managed *sandbox) error {
 	if closing {
 		if err := process.Kill(); err != nil {
 			slog.Warn("kill a sandbox that started at shutdown", "sandbox_id", managed.id, "error", err)
+			return errShuttingDown
 		}
-		<-exited
+		select {
+		case <-exited:
+		case <-time.After(stopTimeout):
+			slog.Warn("a sandbox that started at shutdown did not end", "sandbox_id", managed.id)
+		}
 		return errShuttingDown
 	}
 

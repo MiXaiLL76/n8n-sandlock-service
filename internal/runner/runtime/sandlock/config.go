@@ -191,6 +191,10 @@ func (c Config) validate() error {
 // service: a grant there opens the database or every sandbox to every
 // sandbox.
 func (c Config) CheckGrantsStayOutOf(directory string) error {
+	// The comparison below is of path text, so it needs the full path.
+	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
+		return fmt.Errorf("data dir %q must be an absolute path in its shortest form", directory)
+	}
 	granted := append(sandlockpolicy.SystemReadablePaths(), c.readablePaths()...)
 	for _, path := range append(granted, c.CodeRuntimeDir) {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {

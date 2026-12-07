@@ -149,7 +149,7 @@ Behind a proxy on a private address, add the address of the proxy to `SANDBOX_SA
 
 There is no disk quota. The size of the data volume is the only limit, and one sandbox can fill it.
 
-The limits of the container (`mem_limit`, `pids_limit` in `compose.yaml`) cap all sandboxes together.
+The limits of the container (`mem_limit`, `pids_limit` in `compose.yaml`) cap all sandboxes together. With the defaults, 16 sandboxes at their process limit use the 4096 processes of the container, and 4 sandboxes at their memory limit use its 8 GB. Set `SANDBOX_PIDS_LIMIT` and `SANDBOX_MEMORY_LIMIT` in `.env` for the load that you expect.
 
 ## Configuration
 

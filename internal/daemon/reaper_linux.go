@@ -31,9 +31,9 @@ const reapRetryInterval = 20 * time.Millisecond
 // its exit status.
 var commandProcesses = struct {
 	mutex sync.Mutex
-	// processIDs holds the commands that started and were not reaped yet.
-	processIDs map[int]struct{}
-}{processIDs: map[int]struct{}{}}
+	// byProcessID holds the commands that started and were not reaped yet.
+	byProcessID map[int]*os.Process
+}{byProcessID: map[int]*os.Process{}}
 
 // startCommand starts cmd and registers it as a command. The lock is held
 // over the start, so the reaper never sees a command that is not registered.
@@ -43,15 +43,18 @@ func startCommand(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	commandProcesses.processIDs[cmd.Process.Pid] = struct{}{}
+	commandProcesses.byProcessID[cmd.Process.Pid] = cmd.Process
 	return nil
 }
 
-// commandReaped removes a command after its goroutine reaped it.
-func commandReaped(processID int) {
+// commandReaped removes a command after its goroutine reaped it. A new
+// command can have the process ID of the old one by then, and it stays.
+func commandReaped(process *os.Process) {
 	commandProcesses.mutex.Lock()
 	defer commandProcesses.mutex.Unlock()
-	delete(commandProcesses.processIDs, processID)
+	if commandProcesses.byProcessID[process.Pid] == process {
+		delete(commandProcesses.byProcessID, process.Pid)
+	}
 }
 
 // adoptOrphans makes this process the parent of every process below it
@@ -99,7 +102,7 @@ func reapOneOrphan() (done, blocked bool) {
 	if err != nil || processID == 0 {
 		return true, false
 	}
-	if _, isCommand := commandProcesses.processIDs[processID]; isCommand {
+	if _, isCommand := commandProcesses.byProcessID[processID]; isCommand {
 		return false, true
 	}
 	var status unix.WaitStatus
@@ -115,5 +118,7 @@ func reapOneOrphan() (done, blocked bool) {
 // three int32 fields and 4 bytes of padding.
 func siginfoProcessID(info *unix.Siginfo) int {
 	const offsetOfProcessID = 16
+	// Does not compile for a 32-bit system, where the offset is another.
+	const _ = uint(unsafe.Sizeof(uintptr(0)) - 8)
 	return int(*(*int32)(unsafe.Add(unsafe.Pointer(info), offsetOfProcessID))) //nolint:gosec // The structure is 128 bytes long.
 }
