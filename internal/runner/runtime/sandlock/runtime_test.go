@@ -156,7 +156,7 @@ func TestCreateStartsConfinedDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.ID != firstID || info.Name != "sandbox-11111111-111" {
+	if info.ID != firstID || info.Name != "sandbox-"+firstID {
 		t.Errorf("info = %+v", info)
 	}
 	directory := sandboxDirectory(h.config.DataDir, firstID)
@@ -642,5 +642,14 @@ func TestReplaceInScripts(t *testing.T) {
 	}
 	if err := replaceInScripts(filepath.Join(directory, "missing"), "a", "b"); err != nil {
 		t.Errorf("missing directory: %v", err)
+	}
+}
+
+func TestSandboxesWithALikeIDHaveDifferentNames(t *testing.T) {
+	h := newHarness(t, nil)
+	h.create(t, "aaaaaaaaaaaa-first", nil)
+	h.create(t, "aaaaaaaaaaaa-second", nil)
+	if h.specs[0].Name == h.specs[1].Name {
+		t.Errorf("two sandboxes have the name %q", h.specs[0].Name)
 	}
 }

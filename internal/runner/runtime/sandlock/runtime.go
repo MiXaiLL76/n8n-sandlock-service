@@ -319,8 +319,10 @@ func sandboxInfo(sandboxID string) *runnerruntime.SandboxInfo {
 	return &runnerruntime.SandboxInfo{ID: sandboxID, Name: sandboxName(sandboxID)}
 }
 
+// sandboxName has the full ID: sandlock refuses two running sandboxes with
+// one name.
 func sandboxName(sandboxID string) string {
-	return "sandbox-" + sandboxID[:minSandboxIDBytes]
+	return "sandbox-" + sandboxID
 }
 
 func (r *Runtime) lookup(sandboxID string) (*sandbox, error) {
