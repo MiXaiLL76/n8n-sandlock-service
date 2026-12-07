@@ -12,8 +12,9 @@ services:
         NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1}
     image: n8n-sandlock-service:latest
     platform: linux/amd64
+    # SANDBOX_PORT is the port on the host.
     ports:
-      - "8080:8080"
+      - "${SANDBOX_PORT:-8080}:8080"
     # More settings of the service (docs/sandlock.md) go into the file .env.
     env_file:
       - path: .env

@@ -27,6 +27,8 @@ curl http://localhost:8080/healthz
 
 The first build downloads the sandlock library, Node and the packages of the sandbox home, and takes some minutes.
 
+The service is on port 8080 of the host. Set `SANDBOX_PORT` for another port.
+
 If the host cannot confine sandboxes, the container exits at startup and its log names the reason:
 
 ```bash
