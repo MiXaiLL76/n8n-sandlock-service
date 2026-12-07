@@ -1,34 +1,47 @@
 # Sandbox Service API
 
-All endpoints except `/healthz` and `/metrics` require the `X-Api-Key` header for authentication. `/metrics` is only exposed when `SANDBOX_API_METRICS_ENABLED=true` and is intended to be scraped over a private network; `SANDBOX_API_METRICS_LISTEN_ADDR` can move it to a port of its own, off the port that serves this API.
+All endpoints except `/healthz` and `/metrics` need the `X-Api-Key` header. `/metrics` is served only when `SANDBOX_API_METRICS_ENABLED=true`; `SANDBOX_API_METRICS_LISTEN_ADDR` can move it to a port of its own.
 
-Every limit — requests in progress, quotas, sizes, timeouts, idle windows — is in [limits.md](limits.md).
+The limits (requests in progress, quotas, sizes, timeouts, idle windows) are in [limits.md](limits.md).
 
 ### API keys and tenants
 
-There are three key classes:
+There are three key classes. The service checks a key against them in this order:
 
-- `SANDBOX_API_KEYS` are admin keys. An admin key can create/list/delete any sandbox, manage tenants and mint tenant API keys via the admin API.
-- `SANDBOX_API_PROVISIONER_KEYS` are provisioner keys: `POST /admin/tenants`, `PATCH /admin/tenants/{id}` and `DELETE /admin/tenants/{id}` only, `403` everywhere else. Why the class exists and what it does not protect: [security-model.md](security-model.md#provisioner-keys).
-- Tenant keys are minted by an admin (or returned when a tenant is created). A tenant key may only create sandboxes for that tenant and may only list/get/delete/proxy its own sandboxes. Self-hosted operators can ignore tenant APIs entirely and keep using the admin key.
+| Class | Source | Access |
+| --- | --- | --- |
+| Admin | `SANDBOX_API_KEYS` | Every route and every sandbox. A sandbox that an admin key creates is owned by `__admin__`. |
+| Provisioner | `SANDBOX_API_PROVISIONER_KEYS` | `POST /admin/tenants`, `PATCH /admin/tenants/{id}` and `DELETE /admin/tenants/{id}` only. `403` on every other route. |
+| Tenant | `POST /admin/tenants` or `POST /admin/tenants/{id}/keys` | The sandboxes of its tenant only. No admin route. |
 
-Tenant keys are returned in plaintext once on create; only a hash is stored. Each API replica remembers a tenant key lookup for `SANDBOX_API_KEY_CACHE_TTL` (default `15s`), so a revoked key, or the key of a deleted tenant, can still be accepted by other replicas for up to that long.
+A small installation can use an admin key alone, without tenants.
+
+A missing or unknown key gets `401`. A sandbox of another tenant gets the same `404` as an id that does not exist.
+
+A provisioner key is for automation that creates and deletes tenants. It can set `max_sandboxes` only from `1` to `SANDBOX_API_DEFAULT_MAX_SANDBOXES`. It cannot make keys for an existing tenant, so it cannot reach the sandboxes of tenants. It can delete only a tenant that owns no sandbox. It can create any number of tenants.
+
+The service shows a tenant key one time, when it makes the key. It stores only the SHA-256 hash of the key and an 8-character prefix.
+
+The service remembers each tenant key lookup, also of an unknown key, for `SANDBOX_API_KEY_CACHE_TTL` (default `15s`, `0` = no cache). A revoke of a key and a delete of a tenant clear their entries at once. The cache holds at most 10,000 entries.
 
 ### Request tracing
 
-Every request carries a trace id through the API, the runner, and the runner's
-sandbox lifecycle events. Clients may send a [W3C `traceparent`](https://www.w3.org/TR/trace-context/#traceparent-header)
-header to join their own trace:
+Each request gets a trace id. The log events of the request have it as `trace_id` ([observability.md](observability.md)). A client can send a [W3C `traceparent`](https://www.w3.org/TR/trace-context/#traceparent-header) header to give its own trace id:
 
 ```
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-The header is optional. A missing or malformed value is replaced with a freshly
-generated trace context, and a value from a later spec version is reduced to the
-fields above, so a caller cannot make the service log or relay content of their
-choosing. The trace id is not returned in responses; it appears in the service's
-log events. See [observability.md](observability.md).
+The header is optional. The service replaces a missing or malformed value with a new one. Responses do not return the trace id.
+
+### Sandbox activity
+
+The idle sweeper stops and deletes sandboxes by their `last_active_at` ([idle windows](limits.md#sandbox-lifetime)).
+
+- An exec, file or task response from the sandbox counts as activity, from its start to its end. An open response, such as an execution stream, counts for at most `SANDBOX_API_MAX_RESPONSE_ACTIVITY` (default `30m`).
+- A `4xx` response from the sandbox counts. `GET /sandboxes/{id}`, a `5xx` response and a `404` for a sandbox that the runner does not know do not count. So a client that retries on a broken sandbox does not keep it.
+- The service writes `last_active_at` every `SANDBOX_API_ACTIVITY_WRITE_INTERVAL` (default `5s`), in the background. The value can be up to two intervals behind the last request. The sweeper waits that much longer before a stop, and twice that much longer before a delete.
+- A request that wakes a stopped sandbox, or that comes after a quiet time, asks for a write at once. The write also sets `status` to `running`.
 
 ---
 
@@ -43,19 +56,17 @@ log events. See [observability.md](observability.md).
 
 ### HTTP 503 (transient) vs 502 (not retryable)
 
-The API and runner use two buckets so clients (including the SDK) can decide **when to retry the same request** vs **when to change strategy** (e.g. create a new sandbox, fix routing, surface an error to the user).
-
-- **503 Service Unavailable** — **Transient / retry**: overload, no capacity yet, network or upstream not ready, or the sandbox daemon is not reachable *for the moment* while the container is otherwise expected to be usable. Safe to back off and retry the same operation.
-- **502 Bad Gateway** — **Not retryable as “wait and retry”**: the request does not make sense to repeat unchanged; fix state first (new sandbox, repair registry/routing, or handle the reported error). Examples: stored sandbox has **no runner HTTP base URL** or **delete** failed on the runner control plane.
+- **503 Service Unavailable**: retry the same request after a delay. Examples: the service holds its maximum number of sandboxes (`no_capacity`), the daemon of the sandbox does not answer, or the sandbox did not start.
+- **502 Bad Gateway**: the same request will fail again. Examples: the service could not delete a sandbox, or code sandboxes are disabled.
 
 ### HTTP 429 — too many requests in progress
 
-Two limits cap how many requests can be in progress at the same time. Neither is a rate.
+Two limits cap the requests that are in progress at the same time. Neither is a rate.
 
-- **Per tenant**, in the API: all of a tenant's keys together, counted on each API replica. Admin keys are not counted.
-- **Per sandbox**, in the runner: exec and file requests, from all API replicas together.
+- **Per tenant**: all keys of a tenant together. Requests with an admin key are not counted.
+- **Per sandbox**: exec, file and task requests of one sandbox, from all keys.
 
-Their sizes are `SANDBOX_API_MAX_INFLIGHT_PER_TENANT` and `SANDBOX_RUNNER_MAX_INFLIGHT_PER_SANDBOX` in [configuration.md](configuration.md). A request over either is refused before it reaches the sandbox:
+Their sizes are `SANDBOX_API_MAX_INFLIGHT_PER_TENANT` and `SANDBOX_RUNNER_MAX_INFLIGHT_PER_SANDBOX` in [configuration.md](configuration.md#tenants-and-requests). The service refuses a request over a limit before the request reaches the sandbox:
 
 ```
 HTTP/1.1 429 Too Many Requests
@@ -64,11 +75,11 @@ Retry-After: 1
 {"error":"too many requests in progress for this tenant","code":429,"reason":"tenant_request_limit"}
 ```
 
-`reason` is `tenant_request_limit` or `sandbox_request_limit`; the per-sandbox body has no `code`. A stream counts until it ends, a create until the runner has finished it. Execution and task `DELETE`s have limits of their own, counted the same way: 16 per tenant and 4 per sandbox, so work can be cancelled while the others are full. Safe to retry after the delay.
+`reason` is `tenant_request_limit` or `sandbox_request_limit`. The per-sandbox body has no `code`. A stream counts until it ends, and a create counts until the sandbox is made. Execution and task `DELETE`s have limits of their own, 16 per tenant and 4 per sandbox, so a client can cancel work while the other limits are full. A retry after the delay is safe.
 
 ### HTTP 409 `sandbox_restarted` — the sandbox came back without its memory
 
-A sandbox whose guest crashed is recovered automatically by booting its existing filesystem. Files survive; everything that was in memory does not. The request that triggered the recovery waits for it, then fails with `409`, so the loss is reported once instead of silently:
+When the daemon of a sandbox ends by itself, the next request starts the sandbox again. The files stay. All that was in memory is lost. That request waits for the start and then fails with `409`, so the client learns of the loss:
 
 ```
 HTTP/1.1 409 Conflict
@@ -77,20 +88,21 @@ X-Sandbox-Restarted: 1
 {"error":"sandbox restarted after guest crash; state in memory was lost","reason":"sandbox_restarted"}
 ```
 
-Retry once. The sandbox is already running when this arrives, so there is no `Retry-After` and nothing to wait for. Do not retry it silently: the point of the status is that the client learns its sandbox is not the one it left behind.
+Retry one time. The sandbox runs when this answer arrives, so there is no `Retry-After`. Do not retry without a record of the loss.
 
-Match on `X-Sandbox-Restarted: 1`, which survives both proxy hops and is listed in `Access-Control-Expose-Headers` so browser clients can read it, or on the body's `reason`, the only field that tells this `409` from any other. Do not look for a `code` in it: the runner writes this body and the API proxies it through untouched, so unlike the shape above it carries `error` and `reason` only, and the integer status appears in the status line alone. Every request the crash stranded sees it, since one recovery serves them all. Later requests are ordinary `200`s, and `status` in `GET /sandboxes/{id}` stays `running` throughout.
+Match on the header `X-Sandbox-Restarted: 1`, which `Access-Control-Expose-Headers` lists for browser clients, or on `reason` in the body. The body has no `code`. All requests that wait for the same start get the `409`. Later requests get their usual answers. `status` in `GET /sandboxes/{id}` stays `running`.
 
 What the client loses:
 
-- Running processes. A dev server or worker started by an earlier execution is dead and nothing restarts it; its files remain, so relaunch it.
-- Completed executions. History is in memory only, so `GET /sandboxes/{id}/executions/{exec_id}` returns `404 execution not found` even for a command that finished before the crash. `DELETE` of one returns `204` instead, since the crash already did what the delete asks for.
-- Idempotency of a caller-supplied `exec_id`. Re-posting an id that ran before the restart runs the command again instead of returning the earlier result.
-- Writes that had not reached the disk. On Firecracker the crash is a guest kernel panic, so it takes the guest page cache with it, and neither a shell redirect nor a write through the file routes flushes. A file written seconds before the crash can be missing or truncated where an older one is intact. Run `sync` in the sandbox if a write has to survive a crash it is racing.
+- Running processes. A server that an earlier execution started is gone. Start it again.
+- Executions. `GET /sandboxes/{id}/executions/{exec_id}` returns `404 execution not found`, also for a command that completed before the crash. `DELETE` of an execution returns `204`.
+- The effect of a caller-supplied `exec_id`. A `POST` with an id that ran before the restart runs the command again.
 
-An ordinary wake from an idle stop stays transparent: no `409`, no header. On the Sysbox runtime that wake costs the same three things, because a stopped container is started again rather than resumed; on Firecracker an idle stop snapshots the paused guest, so memory does survive it. The `409` is not what tells them apart — `status` is. An idle stop sets `status` to `stopped`, so a client can see it in `GET /sandboxes/{id}` and know what it lost, whereas a crash leaves `status` at `running`. The `409` exists for the case that has no other signal. An ephemeral sandbox never reaches `stopped`; it is deleted instead (see `ephemeral` under `POST /sandboxes`).
+An idle stop and a restart of the service lose the same three things, because they end all processes of the sandbox. The next request starts the sandbox again and gets no `409` and no header. After an idle stop, `status` is `stopped` until that request. A restart of the service does not change `status`. An ephemeral sandbox is never `stopped`: the sweeper deletes it (see `ephemeral` under `POST /sandboxes`).
 
-**404** `sandbox not found` — Unknown id, the sandbox is past its idle delete-after wake window (`SANDBOX_API_IDLE_DELETE_AFTER`, default `24h`; the idle-stop window for an ephemeral sandbox, see `POST /sandboxes`), or the runner no longer tracks the sandbox. On exec/file proxy routes, when the runner signals sandbox gone (`X-Sandbox-Gone: 1`), the API removes the store row so subsequent `GET /sandboxes/{id}` also returns 404. Other runner **404** responses (for example `execution not found` or missing file paths) do **not** delete the sandbox. Exec and file routes may return **503** or **502** from the runner after the API successfully reaches the runner; the API may return **503** `runner unavailable` before the runner is contacted.
+### HTTP 404 `sandbox not found`
+
+The id is unknown, the sandbox belongs to another tenant, or the sandbox is past its idle delete window (`SANDBOX_API_IDLE_DELETE_AFTER`, default `24h`; `SANDBOX_API_IDLE_STOP_AFTER` for an ephemeral sandbox). When the database has a sandbox that the runner does not know, an exec or file request gets `404` and the service removes the record. A `404` from the daemon, for example `execution not found` or a missing file, does not remove the sandbox.
 
 ---
 
@@ -116,20 +128,9 @@ curl http://localhost:8080/healthz
 
 ### GET /metrics
 
-Prometheus exposition of the metrics of the service: the API (`role="api"`) and the runner in the same process (`role="runner"`). Only mounted when `SANDBOX_API_METRICS_ENABLED=true`; bypasses `X-Api-Key` so a scraper can reach it. Firewall the listener or front it with a private LB.
+Prometheus metrics of the service. Served only when `SANDBOX_API_METRICS_ENABLED=true`. The route needs no API key, so firewall its port.
 
-Served on the port that serves this API unless `SANDBOX_API_METRICS_LISTEN_ADDR` names another one, in which case a dedicated listener serves it and this path is a `404` here. See [configuration.md](configuration.md#metrics).
-
-Metric families include:
-
-- `sandbox_http_requests_total{role,route,method,status}` — request counter; `route` is the matched route pattern (e.g. `/sandboxes/{id}`), not the raw path.
-- `sandbox_http_request_duration_seconds{role,route,method}` — request latency histogram.
-- `sandbox_sandbox_operations_total{role="api",operation,result}` — sandbox lifecycle ops (`create`, `delete`).
-- `sandbox_sandboxes_active{role="api"}` — current sandbox count from the store.
-- `sandbox_http_requests_limited_total{role,limit}` — requests refused with `429`, by the limit that refused them (`tenant`, `sandbox`).
-- `sandbox_http_requests_in_flight{role}` — requests in progress.
-- `sandbox_container_operations_total{role="runner",operation,result}` and `sandbox_container_operation_duration_seconds{role="runner",operation}` — sandbox lifecycle operations of the runner (`create`, `stop`, `delete`, `ensure_running`, `recover`).
-- `go_*` and `process_*` — Go runtime and process collectors.
+`SANDBOX_API_METRICS_LISTEN_ADDR` can name another port. A listener of its own then serves the route, and this path is `404` on the API port. See [configuration.md](configuration.md#metrics). The series are in [observability.md](observability.md#metrics).
 
 **Response:** `200 OK` with `Content-Type: text/plain; version=0.0.4`.
 
@@ -201,9 +202,9 @@ Create a sandbox. With no request body, the service generates a UUID. Callers ma
 
 If that ID still belongs to the caller and is within its idle-delete window, the existing sandbox is returned, or `409` if the request names an `egress` that differs from that of the sandbox. If it has passed the window, the stale sandbox is deleted before the ID is reused. If the ID belongs to another tenant (or to admin when the caller is a tenant), the request fails with `409`.
 
-Disconnecting before the response does not cancel a create the runner has accepted: if it succeeds, the sandbox is still created and tracked, and can be found by listing or by repeating the request with the same `id`.
+A client that disconnects before the response does not cancel the create. If the create succeeds, the sandbox exists. The client finds it in the list, or with the same request and the same `id`.
 
-A runner that holds `SANDBOX_RUNNER_CAPACITY_TOTAL` sandboxes refuses before creating anything. Any other runner error ends the create with `500`. The answer to a refusal is:
+When the service holds `SANDBOX_RUNNER_CAPACITY_TOTAL` sandboxes, it refuses the create and creates nothing:
 
 ```
 HTTP/1.1 503 Service Unavailable
@@ -212,12 +213,12 @@ Retry-After: 1
 {"error":"sandbox runners are at capacity","code":503,"reason":"no_capacity"}
 ```
 
-When the runner cannot start sandboxes, it is the same except for `error`: `no sandbox runners are registered or available`. Either way nothing was created, so the request is safe to repeat even without an `id`. Match on `reason`.
+The request is safe to repeat, also without an `id`. Match on `reason`.
 
-**Request body fields** (all optional):
+**Request body fields** (all optional, body at most 16 KiB):
 
 - `id` — lowercase UUID to create or reconnect to, as above.
-- `ephemeral` (boolean, default `false`) — delete the sandbox, instead of stopping it, once it has been idle for `SANDBOX_API_IDLE_STOP_AFTER` (default `1h`; `SANDBOX_API_IDLE_DELETE_AFTER` when idle stop is disabled, never when both are `0`). It never reports `status: "stopped"`; once the window has passed, `GET`, exec and file requests return `404` and the sweeper removes it. Fixed at creation: reconnecting to an existing `id` keeps the value it was created with.
+- `ephemeral` (boolean, default `false`) — delete the sandbox, not stop it, when it has been idle for `SANDBOX_API_IDLE_STOP_AFTER` (default `1h`; `SANDBOX_API_IDLE_DELETE_AFTER` when idle stop is disabled; never when the two are `0`). It never has `status: "stopped"`. After the window, `GET`, exec and file requests return `404` and the sweeper removes it. Fixed at creation: a reconnect to an existing `id` keeps the value of the sandbox.
 
 ```json
 {
@@ -225,16 +226,18 @@ When the runner cannot start sandboxes, it is the same except for `error`: `no s
 }
 ```
 
-- `egress` (string, default `"public"`) — outbound network policy. `"public"`: the internet, minus the [blocked destinations](security-model.md#guest-to-host-and-network). `"none"`: nothing leaves the sandbox, DNS included; the API still reaches it. Fixed at creation: a reconnect to an existing `id` that names a different mode is refused with `409`, so a caller asking for `"none"` never gets an open sandbox back.
+- `egress` (string, default `"public"`) — outbound network policy. `"public"`: the internet, minus the [denied ranges](sandlock.md#network). `"none"`: no network, DNS included. Fixed at creation: a reconnect to an existing `id` with a different mode gets `409`.
+- `volumes` (array) — accepted for clients of the upstream service. The service has no volumes. A volume with `"optional": true` is left out: the `201` answer lists it in `volumes` with `"attached": false` and `"reason": "not_found"`. A volume that is not optional gets `400`. Files for all sandboxes go into `/shared` ([sandlock.md](sandlock.md#files)).
+
 Unknown fields return `400`.
 
-With a tenant key, the sandbox is owned by that tenant and counts toward the tenant's `max_sandboxes` quota (`403` when exceeded). With an admin key, the sandbox is stored with `tenant_id` `__admin__` (admin-owned; not visible to tenant keys; admins see all sandboxes in list).
+With a tenant key, the tenant owns the sandbox and the sandbox counts toward the `max_sandboxes` quota of the tenant (`403` when the quota is full). With an admin key, the owner is `__admin__`, no quota applies, and tenant keys cannot see the sandbox.
 
-The quota holds under concurrent creates. Before the runner call, each API pod counts the tenant's saved sandboxes plus its own creates still in progress, so on one pod no create past the quota reaches a runner while the quota stays the same. The quota is checked again when the sandbox is saved, where a tenant's creates are counted one at a time. That check catches a burst spread over several API pods and a quota lowered during a create. A create refused there was already made on a runner; the API deletes it there before the `403`, and if that delete fails, the sandbox stays on the runner untracked. Either way the tenant can briefly hold more sandboxes on runners than its quota.
+The quota holds for concurrent creates. Before a create, the service counts the saved sandboxes of the tenant and its creates in progress. It checks the quota again when it saves the sandbox, which catches a quota that was lowered during the create. The service then deletes the sandbox it made and answers `403`.
 
-Resource limits (memory, CPU, process count) are configured on the runner via environment variables.
+The limits of a sandbox (memory, CPU, processes) are in [sandlock.md](sandlock.md#limits).
 
-**Response:** `201 Created` for a new sandbox, or `200 OK` when returning an existing caller-supplied sandbox
+**Response:** `201 Created` for a new sandbox, or `200 OK` for an existing sandbox with the supplied id
 
 ```json
 {
@@ -248,9 +251,7 @@ Resource limits (memory, CPU, process count) are configured on the runner via en
 }
 ```
 
-- `volumes` (array, optional) — accepted for clients of the upstream service. The service has no volumes. A volume with `"optional": true` is left out: the `201` answer lists it with `"attached": false` and `"reason": "not_found"`. A volume that is not optional gets `400`. Files for all sandboxes go into `/shared` ([sandlock.md](sandlock.md#files)).
-
-**Errors:** `400` invalid request body, supplied id or `egress` value, `403` tenant sandbox quota exceeded (when creates on other API pods filled it first, the runner create is rolled back), `409` if the supplied id is owned by another tenant/admin, exists with a different `egress` than requested, or the tenant was deleted before the sandbox row could be stored (runner create is rolled back), `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` stale sandbox cleanup failed, `503` `no_capacity`: the runner is at capacity or cannot start sandboxes (see above)
+**Errors:** `400` invalid request body, id or `egress`, or a volume that is not optional, `403` tenant sandbox quota exceeded, `409` the id belongs to another tenant, to an admin or to a code sandbox, the sandbox exists with a different `egress`, or the tenant was deleted during the create, `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `500` the sandbox did not start, `502` the delete of a sandbox past its idle window failed, `503` `no_capacity` (see above)
 
 **Examples:**
 
@@ -284,9 +285,7 @@ curl -X POST http://localhost:8080/sandboxes \
 
 Get sandbox details.
 
-This is a read-only status check: it does not update `last_active_at` or extend idle timers. Only proxied traffic (exec, files, etc.) counts as activity, and only when the sandbox actually serves it — a request that fails with **502** or **503** leaves `last_active_at` and `status` untouched, so retrying against a broken sandbox cannot hold it open past its idle timers. A **4xx** still counts, since the sandbox was reachable and rejected the request — except a runner sandbox-gone **404**, which never counts as activity even if removing the store row fails. A response counts until it ends, for at most `SANDBOX_API_MAX_RESPONSE_ACTIVITY` (default `30m`), so, while the API can write to its database, a sandbox is not stopped under an exec stream that is open for less than that, once the stream's first write has landed.
-
-Each API replica writes `last_active_at` every `SANDBOX_API_ACTIVITY_WRITE_INTERVAL` (default `5s`), so it can trail the last request by up to twice that; the idle stop window and the `404` fence are extended by that much, deletes by twice that ([how](architecture.md#sandbox-activity)). A wake asks for a write at once rather than at the next interval, so `status` reads `running` as soon as that write lands.
+This request does not count as [sandbox activity](#sandbox-activity).
 
 **Path Parameters:**
 - `id` — Sandbox UUID
@@ -327,7 +326,7 @@ Delete a sandbox.
 
 **Response:** `204 No Content`
 
-**Errors:** `400` invalid id, `404` sandbox not found (unknown id, already deleted, or not owned by the caller — same status as `GET` so tenants cannot probe cross-tenant existence)
+**Errors:** `400` invalid id, `404` sandbox not found (unknown id, or not owned by the caller), `502` the service could not delete the sandbox (the sandbox stays, retry)
 
 **Example:**
 
@@ -368,7 +367,7 @@ it does not kill the process; cancel with `DELETE /sandboxes/{id}/executions/{ex
 | `timeout_ms`       | int64             | no       | `300000` (5m)  |
 | `exec_id`          | string            | no       | generated UUID |
 
-`timeout_ms` may not exceed `SANDBOX_RUNNER_MAX_EXEC_TIMEOUT` ([configuration.md](configuration.md#shared-runner-config)); a larger value gets `400` naming the maximum.
+`timeout_ms` can be at most `SANDBOX_RUNNER_MAX_EXEC_TIMEOUT` ([configuration.md](configuration.md#tenants-and-requests)). A larger value gets `400` with the maximum.
 
 The command is always executed via `/bin/sh -c` so that shell features (tilde expansion,
 pipes, redirects, etc.) work consistently.
@@ -431,12 +430,11 @@ The `exit` event includes:
 - `timed_out` — `true` if the process was killed due to timeout
 - `killed` — `true` if the process was terminated by a signal
 
-The runner retries mid-stream disconnects from the daemon transparently (resume via the
-daemon's `GET /executions/{exec_id}?follow=true&after=<seq>`, up to 3 retries with
-exponential backoff from 50 ms). If those retries are exhausted the response body simply
-ends; the status line was already `200 OK`, so **a stream that ends without an `exit` or
-`error` event has not completed** — treat it as a failure, not an empty result. The same
-applies when the client↔API connection drops.
+When the stream from the daemon breaks, the service resumes it (up to 3 retries, the
+first after 50 ms). If the retries fail, the response body ends. The status line was
+already `200 OK`, so **a stream that ends without an `exit` or `error` event has not
+completed**. Treat it as a failure, not as an empty result. The same applies when the
+connection between the client and the service drops.
 
 Recovery is the client's job: the execution outlives the stream, so reconnect with
 `GET /sandboxes/{id}/executions/{exec_id}?after=<last seq>&follow=true`. The SDK does this
@@ -444,10 +442,10 @@ automatically (up to 10 attempts, 250 ms apart) and throws `SandboxServiceError`
 execution still has not produced an `exit` event.
 
 Events are kept in a bounded buffer (16 MiB per execution; completed executions are
-retained for 10 minutes — see `SANDBOX_EXEC_*` in [configuration.md](configuration.md#sandbox-daemon)).
+retained for 10 minutes — see `SANDBOX_EXEC_*` in [configuration.md](configuration.md#tenants-and-requests)).
 When the buffer is exhausted, old events are discarded and stale resume requests return `410 Gone`.
 
-**Errors:** `400` invalid id, missing command or `timeout_ms` above the maximum, `404` sandbox not found, `410` if execution exists but history is no longer retained, `429` too many requests in progress (see [HTTP 429](#http-429--too-many-requests-in-progress)). Transient failures use **503**; **502** means the sandbox is not usable without a client-side change — see [HTTP 503 (transient) vs 502 (not retryable)](#http-503-transient-vs-502-not-retryable).
+**Errors:** `400` invalid id, missing command or `timeout_ms` above the maximum, `404` sandbox not found, `409` [`sandbox_restarted`](#http-409-sandbox_restarted--the-sandbox-came-back-without-its-memory), `410` the execution exists but its history is no longer retained, `429` [too many requests in progress](#http-429--too-many-requests-in-progress), `502` and `503` as in [HTTP 503 (transient) vs 502 (not retryable)](#http-503-transient-vs-502-not-retryable). The file routes and `GET` of an execution can return these three too.
 
 **Example:**
 
@@ -500,13 +498,11 @@ removes the execution state from memory. After deletion, the execution can no
 longer be resumed or queried. The operation is idempotent — deleting a
 nonexistent execution returns `204`.
 
-This is the one sandbox route that never wakes a stopped sandbox. An execution
-lives only in the guest's memory, so a sandbox that is stopped, or that was
-restarted after a crash, has already lost it and the runner answers `204` without
-starting anything. It therefore never returns `409 sandbox_restarted` either, and
-never spends the one restart report a crash gets — that report is kept for the next
-request a client actually reads. The SDK relies on this: it deletes an execution in
-the background after every command and discards the answer.
+This route does not start a stopped sandbox. An execution is only in the memory of
+the daemon, so a sandbox that is stopped, or whose daemon ended, has lost it. The
+service then answers `204` and starts nothing. The route never returns
+`409 sandbox_restarted`, so the next request that a client reads gets that report.
+The SDK deletes an execution in the background after each command.
 
 **Path Parameters:**
 - `id` — Sandbox UUID
@@ -602,7 +598,7 @@ Upload (write) a file to a sandbox.
 **Request:**
 - `Content-Type: application/octet-stream`
 - Body: raw file contents
-- Max size: 10 MB (configurable via `SANDBOX_API_MAX_FILE_BYTES`)
+- Max size: 10 MiB (`SANDBOX_API_MAX_FILE_BYTES`)
 
 **Response:** `200 OK`
 
@@ -632,11 +628,11 @@ Write many files in one request from a tar archive, plain or gzip-compressed. Pa
 **Request:**
 - `Content-Type: application/x-tar` or `application/gzip`; gzip is recognised from the body, not the header
 - Body: a tar archive whose entry paths are relative to `path`
-- Max size: 10 MB, compressed (configurable via `SANDBOX_API_MAX_FILE_BYTES`)
+- Max size: 10 MiB, compressed (`SANDBOX_API_MAX_FILE_BYTES`)
 
 Only regular files and directories are accepted. An entry with an absolute path or a `..` component, a link, device, FIFO or sparse file, or a path that resolves outside `path` (for example through a symlink already in the sandbox) is refused with `400` naming the entry. Modes, owners and times in the archive are ignored: new files get `0644` and new directories `0755`, while existing ones keep theirs, as with `PUT /sandboxes/{id}/files`.
 
-Entries are written in order. The first one that fails stops the request, and the entries before it stay written. Only the sandbox's disk limits how much an archive unpacks to, as for any other write.
+Entries are written in order. The first one that fails stops the request, and the entries before it stay written. Nothing limits the unpacked size of an archive: a sandbox has no disk quota.
 
 **Response:** `200 OK` with the number of regular files written and their total size.
 
@@ -670,7 +666,7 @@ Append data to a file in a sandbox. Creates the file if it doesn't exist.
 **Request:**
 - `Content-Type: application/octet-stream`
 - Body: raw data to append
-- Max size: 10 MB (configurable via `SANDBOX_API_MAX_FILE_BYTES`)
+- Max size: 10 MiB (`SANDBOX_API_MAX_FILE_BYTES`)
 
 **Response:** `200 OK`
 
@@ -1116,7 +1112,7 @@ Admin or provisioner. Delete a tenant and its API keys (`204`).
 
 Fails with `409 Conflict` if the tenant still owns sandboxes — delete those first with an admin key or the tenant's own key; a provisioner key cannot. This avoids orphaning running sandboxes after credentials are removed.
 
-`DeleteTenant` locks the tenant row while checking ownership and deleting, and tenant sandbox `Create` takes the same lock before insert. That closes the race where a sandbox create is in flight (runner VM already started, store row not yet written) while delete sees an empty count.
+The check and the delete are one database transaction, and the save of a new sandbox is another. So a create that is in progress during the delete cannot leave a sandbox without a tenant: that create gets `409`.
 
 ### GET /admin/tenants/{id}/keys
 
@@ -1128,4 +1124,4 @@ Admin only. Mint an additional API key for the tenant. Returns plaintext `api_ke
 
 ### DELETE /admin/tenants/{id}/keys/{keyId}
 
-Admin only. Revoke an API key (`204`). The API replica that handles the revoke rejects the key from the next request on; other replicas may still accept it for up to `SANDBOX_API_KEY_CACHE_TTL` (default `15s`). Exec streams that are already open keep running.
+Admin only. Revoke an API key (`204`). The service refuses the key from the next request on. Execution streams that are already open continue.
