@@ -300,8 +300,17 @@ func HandleFileMkdir(path string, recursive bool) error {
 // the entries before it in place. Every write goes through an os.Root on the
 // target directory, so no entry lands outside it, not even through a symlink
 // that is already there.
+//
+// A client can name a directory above the contract home, as the SDK does
+// with "/", and name the home in each entry. The sandbox can write its home
+// only, so such an archive is unpacked into the real home, and an entry
+// outside the contract home is refused.
 func HandleFileArchive(path string, body io.Reader) (ArchiveResult, error) {
 	resolved := resolvePath(path)
+	policy := safetar.Policy{}
+	if homeInArchive, above := contractHomeBelow(resolved); above {
+		resolved, policy.StripPrefix = homeDirectory(), homeInArchive
+	}
 
 	if err := os.MkdirAll(resolved, 0o755); err != nil {
 		return ArchiveResult{}, fmt.Errorf("file_archive mkdir %s: %w", resolved, err)
@@ -312,7 +321,7 @@ func HandleFileArchive(path string, body io.Reader) (ArchiveResult, error) {
 	}
 	defer root.Close()
 
-	stats, err := safetar.Extract(body, root, safetar.Policy{})
+	stats, err := safetar.Extract(body, root, policy)
 	res := ArchiveResult{Files: stats.Files, Bytes: stats.Bytes}
 	if err != nil {
 		var entryErr *safetar.EntryError

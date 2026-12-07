@@ -71,7 +71,7 @@ func HandleExec(ctx context.Context, command string, env []string, workdir strin
 
 	slog.Info("exec start", "command", command, "workdir", workdir)
 
-	if err := cmd.Start(); err != nil {
+	if err := startCommand(cmd); err != nil {
 		return fmt.Errorf("start command: %w", err)
 	}
 
@@ -118,6 +118,7 @@ func HandleExec(ctx context.Context, command string, env []string, workdir strin
 	}()
 
 	processState, waitErr := cmd.Process.Wait()
+	commandReaped(cmd.Process.Pid)
 	close(processDone) // unblock the kill goroutine if ctx was not cancelled
 
 	// Reap the shell process first, then give stdout/stderr readers a brief

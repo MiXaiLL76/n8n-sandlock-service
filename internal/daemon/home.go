@@ -78,6 +78,53 @@ func toRealPath(path string) string {
 	return path
 }
 
+// contractHomeBelow reports whether directory is above ContractHome while
+// the home is mapped. It returns ContractHome relative to directory.
+func contractHomeBelow(directory string) (string, bool) {
+	if homeMapping.Load() == nil {
+		return "", false
+	}
+	if directory == "/" {
+		return strings.TrimPrefix(ContractHome, "/"), true
+	}
+	return strings.CutPrefix(ContractHome, directory+"/")
+}
+
+// defaultListDirectory is the directory a list request gets when it names
+// none. A mapped sandbox cannot read "/", so it gets its home.
+func defaultListDirectory() string {
+	if homeMapping.Load() == nil {
+		return "/"
+	}
+	return ContractHome
+}
+
+// toContractText replaces the real home in text with ContractHome, so the
+// message of an error names the path of the request. A longer path that only
+// starts like the real home stays as it is.
+func toContractText(text string) string {
+	mapping := homeMapping.Load()
+	if mapping == nil || !strings.Contains(text, mapping.realHome) {
+		return text
+	}
+	var builder strings.Builder
+	for {
+		index := strings.Index(text, mapping.realHome)
+		if index < 0 {
+			builder.WriteString(text)
+			return builder.String()
+		}
+		end := index + len(mapping.realHome)
+		builder.WriteString(text[:index])
+		if end == len(text) || !isPathNameRune(rune(text[end])) {
+			builder.WriteString(ContractHome)
+		} else {
+			builder.WriteString(mapping.realHome)
+		}
+		text = text[end:]
+	}
+}
+
 // rewriteCommand maps ContractHome in the text of a command, if the mapping
 // asks for it.
 func rewriteCommand(command string) string {

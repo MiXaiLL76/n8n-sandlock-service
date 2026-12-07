@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,7 @@ import (
 var (
 	errSymlinksNeedMaxEntries   = errors.New("AllowSymlinks needs MaxEntries")
 	errParentDirsNeedMaxEntries = errors.New("CountParentDirectories needs MaxEntries")
+	errStripPrefix              = errors.New("StripPrefix must be a relative path in its shortest form, without AllowSymlinks")
 )
 
 // ErrInvalid marks an archive that cannot be read, or an entry the policy does
@@ -33,6 +35,10 @@ var ErrInvalid = errors.New("invalid archive")
 // ErrTooLarge marks an archive with more entries or more file content than the
 // policy allows.
 var ErrTooLarge = errors.New("archive too large")
+
+// ErrOutsidePrefix marks an entry that is not in Policy.StripPrefix. It wraps
+// fs.ErrPermission: the caller has no place to put the entry.
+var ErrOutsidePrefix = fmt.Errorf("%w: the entry is outside the directory that can be written", fs.ErrPermission)
 
 // EntryError is a failure at one entry of an archive.
 type EntryError struct {
@@ -69,6 +75,11 @@ type Policy struct {
 	// MaxPathBytes bounds each entry's name and each symbolic link's target.
 	// A pax header can carry a name of a megabyte.
 	MaxPathBytes int
+	// StripPrefix is a relative directory that every file must be in. It is
+	// removed from each name, so its content lands at the top of the target.
+	// A file outside it is refused with ErrOutsidePrefix. Directory entries
+	// for the prefix and its parents are skipped. Symbolic links are refused.
+	StripPrefix string
 	// CountParentDirectories counts each parent directory an archive leaves
 	// out, which unpacking creates, as an entry: Stats.Entries is then at
 	// least the number of directories, files and links the archive makes. It
@@ -124,6 +135,9 @@ func unpack(r io.Reader, p Policy, s sink) (Stats, error) {
 	if p.CountParentDirectories && p.MaxEntries == 0 {
 		return stats, errParentDirsNeedMaxEntries
 	}
+	if p.StripPrefix != "" && (p.AllowSymlinks || !filepath.IsLocal(p.StripPrefix) || filepath.Clean(p.StripPrefix) != p.StripPrefix) {
+		return stats, errStripPrefix
+	}
 	src, err := gunzipIfCompressed(r)
 	if err != nil {
 		return stats, invalid(err)
@@ -169,9 +183,17 @@ func unpack(r io.Reader, p Policy, s sink) (Stats, error) {
 			dirs.add(cleaned, hdr.Typeflag == tar.TypeDir)
 			stats.Entries += missing
 		}
+		target, skip, err := p.target(hdr)
+		if err != nil {
+			return stats, &EntryError{Name: name, Err: err}
+		}
+		if skip {
+			stats.Entries++
+			continue
+		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := s.mkdir(name); err != nil {
+			if err := s.mkdir(target); err != nil {
 				return stats, &EntryError{Name: name, Err: err}
 			}
 		case tar.TypeReg:
@@ -179,7 +201,7 @@ func unpack(r io.Reader, p Policy, s sink) (Stats, error) {
 			if p.MaxBytes > 0 && hdr.Size > p.MaxBytes-stats.Bytes {
 				return stats, &EntryError{Name: name, Err: fmt.Errorf("%w: files exceed %d bytes", ErrTooLarge, p.MaxBytes)}
 			}
-			n, err := s.file(name, filePerm(hdr, p), entryReader{tr})
+			n, err := s.file(target, filePerm(hdr, p), entryReader{tr})
 			if err != nil {
 				return stats, &EntryError{Name: name, Err: err}
 			}
@@ -193,6 +215,25 @@ func unpack(r io.Reader, p Policy, s sink) (Stats, error) {
 		}
 		stats.Entries++
 	}
+}
+
+// target returns where the entry goes: its name, or its name without
+// StripPrefix. skip is true for a directory entry that is the prefix or one
+// of its parents.
+func (p Policy) target(hdr *tar.Header) (target string, skip bool, err error) {
+	if p.StripPrefix == "" {
+		return hdr.Name, false, nil
+	}
+	cleaned := filepath.ToSlash(filepath.Clean(hdr.Name))
+	prefix := filepath.ToSlash(p.StripPrefix)
+	if rest, inside := strings.CutPrefix(cleaned, prefix+"/"); inside {
+		return rest, false, nil
+	}
+	isParent := cleaned == "." || cleaned == prefix || strings.HasPrefix(prefix, cleaned+"/")
+	if isParent && hdr.Typeflag == tar.TypeDir {
+		return "", true, nil
+	}
+	return "", false, ErrOutsidePrefix
 }
 
 func check(hdr *tar.Header, p Policy, links symlinks) error {

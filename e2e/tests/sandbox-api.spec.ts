@@ -351,12 +351,7 @@ test.describe('File operations', () => {
     expect(resp.status()).toBe(409);
   });
 
-  // Known failure, a defect of the service: the SDK unpacks the archive of
-  // writeFiles at "/", which a sandbox cannot open, so the request gets 500.
-  // The names in the archive start with home/user, which nothing maps to the
-  // real home. Remove test.fail() when the service is fixed.
   test('writeFiles writes 150 files in one request', async () => {
-    test.fail(true, 'service defect: files/archive with path=/ gets 500, so the writeFiles of the SDK fails');
     const root = '/home/user/archive';
     // Past the 100 bytes a ustar header holds, so the SDK sends a pax header.
     const longPath = `${root}/${'long-directory-name/'.repeat(6)}file.txt`;
@@ -485,11 +480,7 @@ test.describe('File operations', () => {
     expect(resp.status).toBe(204);
   });
 
-  // Known failure, a defect of the service: the error of a file request below
-  // /home/user names the real home, where a stat of the same file answers
-  // with the path of the request. Remove test.fail() when the service is fixed.
   test('error messages name the path of the request, not the real home', async ({ request }) => {
-    test.fail(true, 'service defect: file API errors show the real home path');
     const resp = await apiRequest(
       request,
       'GET',
@@ -681,11 +672,7 @@ test.describe('File operations', () => {
 
   // --- List (GET /sandboxes/{id}/files?path=...) ---
 
-  // Known failure, a defect of the service: docs/API.md gives "/" as the
-  // default path, but a sandbox cannot read "/", so the request gets 500.
-  // Remove test.fail() when the service is fixed.
-  test('list defaults to root when path omitted', async () => {
-    test.fail(true, 'service defect: a file list with no path gets 500');
+  test('list defaults to the home when path omitted', async () => {
     const files = await client.listFiles(sandboxId);
     expect(Array.isArray(files)).toBe(true);
   });

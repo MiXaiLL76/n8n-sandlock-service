@@ -124,3 +124,45 @@ func TestCommandEnvironmentUsesRealHome(t *testing.T) {
 		}
 	}
 }
+
+func TestContractTextNamesTheContractHome(t *testing.T) {
+	if got := toContractText("open " + testRealHome + "/a.txt: no such file"); got != "open "+testRealHome+"/a.txt: no such file" {
+		t.Errorf("without a mapping: %q", got)
+	}
+	useHome(t, testRealHome, true)
+	for text, want := range map[string]string{
+		"open " + testRealHome + "/a.txt: no such file":   "open /home/user/a.txt: no such file",
+		"readdir " + testRealHome + ": permission denied": "readdir /home/user: permission denied",
+		testRealHome: "/home/user",
+		"copy " + testRealHome + "/a to " + testRealHome + "/b": "copy /home/user/a to /home/user/b",
+		"open " + testRealHome + "work/a.txt":                   "open " + testRealHome + "work/a.txt",
+		"open /etc/shadow: permission denied":                   "open /etc/shadow: permission denied",
+	} {
+		if got := toContractText(text); got != want {
+			t.Errorf("toContractText(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
+func TestContractHomeBelow(t *testing.T) {
+	if _, above := contractHomeBelow("/"); above {
+		t.Error("without a mapping, / is above the home")
+	}
+	if got := defaultListDirectory(); got != "/" {
+		t.Errorf("without a mapping, the list default is %q", got)
+	}
+	useHome(t, testRealHome, true)
+	for directory, want := range map[string]string{"/": "home/user", "/home": "user"} {
+		if got, above := contractHomeBelow(directory); !above || got != want {
+			t.Errorf("contractHomeBelow(%q) = %q, %v", directory, got, above)
+		}
+	}
+	for _, directory := range []string{"/home/user", "/home/user/a", "/hom", "/etc", testRealHome} {
+		if got, above := contractHomeBelow(directory); above {
+			t.Errorf("contractHomeBelow(%q) = %q, true", directory, got)
+		}
+	}
+	if got := defaultListDirectory(); got != ContractHome {
+		t.Errorf("the list default is %q", got)
+	}
+}

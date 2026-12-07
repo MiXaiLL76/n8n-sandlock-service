@@ -624,3 +624,48 @@ func tempBaseDir(t *testing.T) string {
 	}
 	return resolvedBase
 }
+
+func TestHandleFileArchiveAboveTheContractHomeGoesIntoTheRealHome(t *testing.T) {
+	realHome := filepath.Join(tempBaseDir(t), "home")
+	if err := os.Mkdir(realHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	useHome(t, realHome, true)
+
+	for directory, prefix := range map[string]string{"/": "home/user/", "/home": "user/"} {
+		name := "from" + strings.ReplaceAll(directory, "/", "-") + ".txt"
+		body := buildTar(t, tarFile(prefix+"nested/"+name, "content"))
+		result, err := HandleFileArchive(directory, bytes.NewReader(body))
+		if err != nil {
+			t.Fatalf("archive into %s: %v", directory, err)
+		}
+		if result.Files != 1 {
+			t.Errorf("archive into %s: result = %+v", directory, result)
+		}
+		if got := readString(t, filepath.Join(realHome, "nested", name)); got != "content" {
+			t.Errorf("archive into %s: content = %q", directory, got)
+		}
+	}
+
+	// An entry outside the contract home has no place in the sandbox.
+	body := buildTar(t, tarFile("home/user/kept.txt", "kept"), tarFile("etc/passwd", "x"))
+	_, err := HandleFileArchive("/", bytes.NewReader(body))
+	if fileOpStatusCode(err) != http.StatusForbidden {
+		t.Fatalf("an entry outside the home: %v, status %d", err, fileOpStatusCode(err))
+	}
+	if got := readString(t, filepath.Join(realHome, "kept.txt")); got != "kept" {
+		t.Errorf("the entry before the refused one: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(realHome, "etc")); !os.IsNotExist(err) {
+		t.Errorf("the refused entry was written: %v", err)
+	}
+
+	// A directory in the home is unpacked as before.
+	body = buildTar(t, tarFile("plain.txt", "plain"))
+	if _, err := HandleFileArchive("/home/user/sub", bytes.NewReader(body)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readString(t, filepath.Join(realHome, "sub", "plain.txt")); got != "plain" {
+		t.Errorf("an archive into the home: %q", got)
+	}
+}

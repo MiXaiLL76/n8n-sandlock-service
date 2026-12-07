@@ -332,12 +332,7 @@ test.describe('Limits of a sandbox', () => {
 });
 
 test.describe('Processes of a sandbox', () => {
-  // Known failure, a defect of the service: a process whose parent ended
-  // cannot start a program. Each execve fails with EFAULT ("Bad address"), so
-  // a background job stops working when the command that started it returns.
-  // Remove test.fail() when the service is fixed.
   test('a background process starts programs after its command returned', async () => {
-    test.fail(true, 'service defect: execve fails with EFAULT in a process whose parent ended');
     const id = await createSandbox();
     try {
       const started = await execWithTransientRetry(

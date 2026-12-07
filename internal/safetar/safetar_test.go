@@ -1008,3 +1008,68 @@ func TestEntryError(t *testing.T) {
 		t.Fatal("EntryError should unwrap to its cause")
 	}
 }
+
+func TestStripPrefix(t *testing.T) {
+	policy := Policy{StripPrefix: "home/user"}
+	_, target := newTarget(t)
+	body := buildTar(t,
+		tarDir("./"),
+		tarDir("home/"),
+		tarDir("home/user/"),
+		tarDir("home/user/dir/"),
+		tarFile("home/user/dir/a.txt", "a"),
+		tarFile("./home/user/b.txt", "b"),
+	)
+	stats, err := unpackBoth(t, target, body, policy)
+	if err != nil {
+		t.Fatalf("unpack: %v", err)
+	}
+	if stats.Files != 2 || stats.Bytes != 2 {
+		t.Errorf("stats = %+v", stats)
+	}
+	if got := readString(t, filepath.Join(target, "dir", "a.txt")); got != "a" {
+		t.Errorf("dir/a.txt = %q", got)
+	}
+	if got := readString(t, filepath.Join(target, "b.txt")); got != "b" {
+		t.Errorf("b.txt = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(target, "home")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the prefix was made in the target: %v", err)
+	}
+
+	for name, entries := range map[string][]tarEntry{
+		"file outside the prefix":      {tarFile("etc/passwd", "x")},
+		"file with a name like prefix": {tarFile("home/username/a.txt", "x")},
+		"file that is the prefix":      {tarFile("home/user", "x")},
+		"file that is a parent":        {tarFile("home", "x")},
+		"directory outside the prefix": {tarDir("etc/")},
+		"second file is outside":       {tarFile("home/user/ok.txt", "x"), tarFile("tmp/x", "x")},
+	} {
+		_, refused := newTarget(t)
+		if _, err := Extract(bytes.NewReader(buildTar(t, entries...)), openRoot(t, refused), policy); !errors.Is(err, ErrOutsidePrefix) || !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	for name, bad := range map[string]Policy{
+		"absolute":      {StripPrefix: "/home/user"},
+		"not clean":     {StripPrefix: "home/user/"},
+		"parent":        {StripPrefix: "../home"},
+		"with symlinks": {StripPrefix: "home/user", AllowSymlinks: true, MaxEntries: 10},
+	} {
+		_, unused := newTarget(t)
+		if _, err := Extract(bytes.NewReader(buildTar(t)), openRoot(t, unused), bad); !errors.Is(err, errStripPrefix) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func openRoot(t *testing.T, directory string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return root
+}

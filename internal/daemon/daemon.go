@@ -86,6 +86,11 @@ func Run(listenAddr string, cfg ExecConfig) error {
 	if err := SetHome(cfg.Home, cfg.RewriteCommandHome); err != nil {
 		return err
 	}
+	// The daemon works without it, but a background job then stops when
+	// the command that started it returns.
+	if err := adoptOrphans(); err != nil {
+		slog.Warn("the daemon cannot adopt the processes of ended commands", "err", err)
+	}
 	h := NewHandler(cfg)
 	defer h.Close()
 
@@ -219,12 +224,12 @@ func NewHandler(cfg ExecConfig) *Handler {
 	mux.HandleFunc("GET /files", func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Query().Get("path")
 		if path == "" {
-			path = "/"
+			path = defaultListDirectory()
 		}
 
 		files, err := HandleFileList(path, r.URL.Query().Get("recursive") == "true", r.URL.Query().Get("extension"))
 		if err != nil {
-			writeError(w, fileOpStatusCode(err), err.Error())
+			writeFileError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, files)
@@ -241,7 +246,7 @@ func NewHandler(cfg ExecConfig) *Handler {
 		file, err := os.Open(resolved)
 		if err != nil {
 			err = fmt.Errorf("file_read open %s: %w", resolved, err)
-			writeError(w, fileOpStatusCode(err), err.Error())
+			writeFileError(w, err)
 			return
 		}
 		defer file.Close()
@@ -262,7 +267,7 @@ func NewHandler(cfg ExecConfig) *Handler {
 			panic(http.ErrAbortHandler)
 		}
 		err = fmt.Errorf("file_read read %s: %w", resolved, err)
-		writeError(w, fileOpStatusCode(err), err.Error())
+		writeFileError(w, err)
 	})
 
 	mux.HandleFunc("PUT /files", func(w http.ResponseWriter, r *http.Request) {
@@ -280,7 +285,7 @@ func NewHandler(cfg ExecConfig) *Handler {
 
 		overwrite := r.URL.Query().Get("overwrite") != "false"
 		if err := HandleFileWrite(path, data, 0, overwrite); err != nil {
-			writeError(w, fileOpStatusCode(err), err.Error())
+			writeFileError(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -300,7 +305,7 @@ func NewHandler(cfg ExecConfig) *Handler {
 		}
 
 		if err := HandleFileAppend(path, data); err != nil {
-			writeError(w, fileOpStatusCode(err), err.Error())
+			writeFileError(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -315,7 +320,7 @@ func NewHandler(cfg ExecConfig) *Handler {
 
 		res, err := HandleFileArchive(path, r.Body)
 		if err != nil {
-			writeError(w, fileOpStatusCode(err), err.Error())
+			writeFileError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, res)
@@ -329,7 +334,7 @@ func NewHandler(cfg ExecConfig) *Handler {
 		}
 
 		if err := HandleFileDelete(path, r.URL.Query().Get("recursive") == "true", r.URL.Query().Get("force") == "true"); err != nil {
-			writeError(w, fileOpStatusCode(err), err.Error())
+			writeFileError(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -347,7 +352,7 @@ func NewHandler(cfg ExecConfig) *Handler {
 		}
 
 		if err := HandleFileCopy(req.Src, req.Dest, req.Recursive, req.Overwrite); err != nil {
-			writeError(w, fileOpStatusCode(err), err.Error())
+			writeFileError(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -365,7 +370,7 @@ func NewHandler(cfg ExecConfig) *Handler {
 		}
 
 		if err := HandleFileMove(req.Src, req.Dest, req.Overwrite); err != nil {
-			writeError(w, fileOpStatusCode(err), err.Error())
+			writeFileError(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -379,7 +384,7 @@ func NewHandler(cfg ExecConfig) *Handler {
 		}
 
 		if err := HandleFileMkdir(path, r.URL.Query().Get("recursive") == "true"); err != nil {
-			writeError(w, fileOpStatusCode(err), err.Error())
+			writeFileError(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusCreated)
@@ -394,7 +399,7 @@ func NewHandler(cfg ExecConfig) *Handler {
 
 		stat, err := HandleFileStat(path)
 		if err != nil {
-			writeError(w, fileOpStatusCode(err), err.Error())
+			writeFileError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, stat)
@@ -436,6 +441,12 @@ func decodeJSONBody(body io.Reader, dst any) error {
 		return err
 	}
 	return nil
+}
+
+// writeFileError answers a failed file operation. The message names the
+// contract home, as the request does.
+func writeFileError(w http.ResponseWriter, err error) {
+	writeError(w, fileOpStatusCode(err), toContractText(err.Error()))
 }
 
 func fileOpStatusCode(err error) int {
