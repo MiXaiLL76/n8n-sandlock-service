@@ -10,15 +10,14 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
+	"github.com/mixaill76/n8n-sandlock-service/internal/daemonlisten"
 	"github.com/mixaill76/n8n-sandlock-service/internal/safetar"
 )
 
@@ -109,12 +108,12 @@ func Run(listenAddr string, cfg ExecConfig) error {
 		}
 	}()
 
-	listener, err := listen(listenAddr)
+	listener, err := daemonlisten.Listen(listenAddr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", listenAddr, err)
 	}
 	if cfg.Token != "" {
-		listener = newTokenListener(listener, cfg.Token)
+		listener = daemonlisten.WithToken(listener, cfg.Token)
 	}
 	slog.Info("daemon listening", "addr", listenAddr)
 	err = srv.Serve(listener)
@@ -122,31 +121,6 @@ func Run(listenAddr string, cfg ExecConfig) error {
 		return fmt.Errorf("serve %s: %w", listenAddr, err)
 	}
 	return nil
-}
-
-// UnixAddrPrefix marks a listen address that is the path of a Unix socket.
-const UnixAddrPrefix = "unix:"
-
-// listen opens a TCP listener, or a Unix socket for an address that starts
-// with UnixAddrPrefix. A socket file left by an earlier daemon is replaced.
-func listen(listenAddr string) (net.Listener, error) {
-	path, isUnix := strings.CutPrefix(listenAddr, UnixAddrPrefix)
-	if !isUnix {
-		return net.Listen("tcp", listenAddr)
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	listener, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, err
-	}
-	// Only the user of the service connects.
-	if err := os.Chmod(path, 0o600); err != nil {
-		_ = listener.Close()
-		return nil, err
-	}
-	return listener, nil
 }
 
 // NewHandler exposes the in-sandbox HTTP API used by the service.

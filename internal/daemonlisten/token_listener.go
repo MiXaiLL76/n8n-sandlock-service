@@ -5,7 +5,7 @@
 // all sandboxes have the same user. Without the token a process of another
 // sandbox that reaches the socket could use the daemon.
 
-package daemon
+package daemonlisten
 
 import (
 	"crypto/subtle"
@@ -30,6 +30,11 @@ type tokenListener struct {
 	// errAccept is why the inner listener stopped. It is set before closed
 	// closes.
 	errAccept error
+}
+
+// WithToken wraps inner. Close of the result also closes inner.
+func WithToken(inner net.Listener, token string) net.Listener {
+	return newTokenListener(inner, token)
 }
 
 func newTokenListener(inner net.Listener, token string) *tokenListener {
