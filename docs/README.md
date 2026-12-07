@@ -7,18 +7,15 @@
 
 ## Reference
 
-- [Sandlock runtime](sandlock.md) — how a sandbox is confined, its files, network and limits, configuration, what is not covered
-- [REST API](API.md) — endpoint reference and error contract
+- [Sandlock runtime](sandlock.md) — how a sandbox is confined, its files, network and limits, what is not covered
+- [Configuration](configuration.md) — the environment variables
+- [REST API](API.md) — endpoints, API keys and tenants, errors
+- [Limits](limits.md) — the limits that clients and operators reach
+- [Observability](observability.md) — log events, trace ids and metrics
 - [TypeScript SDK](../sdk/README.md) — client library
 
-## Not yet updated for this fork
+## Development
 
-These documents describe the upstream service with Docker and Firecracker runners. Where they differ from [sandlock.md](sandlock.md), that document is correct.
-
-- [Architecture](architecture.md)
-- [Security model](security-model.md)
-- [Configuration](configuration.md)
-- [Limits](limits.md)
-- [Observability](observability.md)
-- [Development guide](development.md)
+- [AGENTS.md](../AGENTS.md) — checks to run after a change, conventions
 - [End-to-end tests](../e2e/README.md)
+- [Playground](../playground/README.md) — browser UI to try the API
