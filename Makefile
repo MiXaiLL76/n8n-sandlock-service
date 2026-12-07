@@ -86,7 +86,9 @@ test:
 	go test -race ./...
 
 # Needs Linux with Landlock ABI 6, cgo, and libsandlock_ffi.so with its
-# pkg-config file under /usr/local (see Dockerfile).
+# pkg-config file under /usr/local (see Dockerfile). The sandbox tests build
+# the daemon themselves. They skip when the kernel has no Landlock ABI 6. In
+# Docker they need a container with --security-opt seccomp=unconfined.
 ## test-sandlock: Run all tests with sandlock support, sandbox tests included.
 test-sandlock:
 	CGO_ENABLED=1 go test -race -tags sandlock ./...

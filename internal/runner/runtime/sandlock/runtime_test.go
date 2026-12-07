@@ -556,8 +556,20 @@ func listenOnDaemonSocket(t *testing.T, h *harness, id string) {
 	}()
 }
 
+// shortDataDir makes a data dir with a short path: the path of a daemon
+// socket below it must fit in a Unix socket address.
+func shortDataDir(t *testing.T) string {
+	t.Helper()
+	directory, err := os.MkdirTemp("", "sl-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = removeTree(directory) })
+	return directory
+}
+
 func TestDialDaemonChecksTheListener(t *testing.T) {
-	h := newHarness(t, nil)
+	h := newHarness(t, func(config *Config) { config.DataDir = shortDataDir(t) })
 	h.create(t, firstID, nil)
 	listenOnDaemonSocket(t, h, firstID)
 	address := firstID + ".sandbox:80"

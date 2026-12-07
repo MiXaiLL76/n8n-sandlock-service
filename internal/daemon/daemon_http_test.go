@@ -206,6 +206,69 @@ func TestFileContentEndpoint(t *testing.T) {
 	}
 }
 
+func TestFileEndpointsAnswer403WhenAccessIsDenied(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root passes the file modes, so nothing is denied")
+	}
+	handler := NewHandler(DefaultExecConfig())
+	dir := tempBaseDir(t)
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	secret := filepath.Join(locked, "secret.txt")
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+
+	tests := []struct {
+		name   string
+		method string
+		target string
+		body   string
+	}{
+		{"read", http.MethodGet, "/files/content?path=" + secret, ""},
+		{"read through a symlink", http.MethodGet, "/files/content?path=" + link, ""},
+		{"read with dot-dot", http.MethodGet, "/files/content?path=" + dir + "/x/../locked/secret.txt", ""},
+		{"list", http.MethodGet, "/files?path=" + locked, ""},
+		{"stat", http.MethodGet, "/stat?path=" + secret, ""},
+		{"write", http.MethodPut, "/files?path=" + secret, "new"},
+		{"write through a symlink", http.MethodPut, "/files?path=" + link, "new"},
+		{"append", http.MethodPost, "/files?path=" + secret, "new"},
+		{"delete", http.MethodDelete, "/files?path=" + secret, ""},
+		{"mkdir", http.MethodPost, "/mkdir?path=" + locked + "/new", ""},
+		{"copy", http.MethodPost, "/files/copy", `{"src":"` + secret + `","dest":"` + dir + `/copy"}`},
+		{"move", http.MethodPost, "/files/move", `{"src":"` + secret + `","dest":"` + dir + `/moved"}`},
+		{"archive", http.MethodPost, "/files/archive?path=" + locked + "/new", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, tc.target, strings.NewReader(tc.body))
+			if strings.HasPrefix(tc.body, "{") {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			handler.ServeHTTP(rr, req)
+
+			var body errorResponse
+			if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+				t.Fatalf("expected the JSON error body, got %d: %s", rr.Code, rr.Body.String())
+			}
+			if rr.Code != http.StatusForbidden || body.Code != http.StatusForbidden || !strings.Contains(body.Error, "permission denied") {
+				t.Fatalf("expected 403 with the error body, got %d: %s", rr.Code, rr.Body.String())
+			}
+		})
+	}
+}
+
 // failingWriter refuses every write once limit bytes have passed.
 type failingWriter struct {
 	http.ResponseWriter
