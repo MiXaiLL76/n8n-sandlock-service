@@ -1,146 +1,98 @@
 # Limits
 
-Every limit a client or operator can run into, with its default. The variables are described in [configuration.md](configuration.md), the status codes in [API.md](API.md).
+The limits that a client or an operator can reach, with their defaults. The variables are in [configuration.md](configuration.md), the status codes in [API.md](API.md). The limits of one sandbox (memory, CPU, processes, disk, network) are in [sandlock.md](sandlock.md#limits).
 
 ## Requests in progress
 
 | Limit | Default | Set by | When reached |
 | --- | --- | --- | --- |
-| Requests in progress per tenant, on each API replica | 512 | `SANDBOX_API_MAX_INFLIGHT_PER_TENANT` | `429` `tenant_request_limit`, `Retry-After: 1` |
-| Execution `DELETE`s in progress per tenant, on each API replica | 16 | fixed | the same |
-| Requests in progress per sandbox, from all replicas | 256 | `SANDBOX_RUNNER_MAX_INFLIGHT_PER_SANDBOX` | `429` `sandbox_request_limit`, `Retry-After: 1` |
-| Execution `DELETE`s in progress per sandbox | 4 | fixed | the same |
+| Requests in progress per tenant | 512 | `SANDBOX_API_MAX_INFLIGHT_PER_TENANT` | `429` `tenant_request_limit`, `Retry-After: 1` |
+| Execution and task `DELETE`s in progress per tenant | 16 | fixed | the same |
+| Requests in progress per sandbox | 256 | `SANDBOX_RUNNER_MAX_INFLIGHT_PER_SANDBOX` | `429` `sandbox_request_limit`, `Retry-After: 1` |
+| Execution and task `DELETE`s in progress per sandbox | 4 | fixed | the same |
 
-Creates, exec, file and code sandbox task requests count; a stream counts until it ends, a create until the runner has finished it. `GET /sandboxes`, `GET` and `DELETE /sandboxes/{id}`, code sandbox deletes, admin routes and admin keys are not counted. Setting a limit to `0` turns it and its `DELETE` reserve off. Nothing caps all tenants together on a replica.
+Creates, exec requests, file requests and code sandbox tasks count. A stream counts until it ends, and a create counts until the sandbox is made. `GET /sandboxes`, `GET` and `DELETE /sandboxes/{id}`, deletes of code sandboxes and admin routes do not count. Requests with an admin key do not count toward the tenant limits. A limit of `0` turns the limit and its `DELETE` limit off. No limit caps all tenants together.
 
-## Request rate
-
-There is no rate limit, and failed authentication is not throttled. Each request with a tenant key costs a database lookup, a wrong key too.
+There is no rate limit.
 
 ## Sandboxes
 
 | Limit | Default | Set by | When reached |
 | --- | --- | --- | --- |
-| Sandboxes per tenant | 50 | the tenant's `max_sandboxes`: `SANDBOX_API_DEFAULT_MAX_SANDBOXES` when created; admin keys may set any value, `0` = unlimited; provisioner keys 1 to the default | `403` `tenant sandbox quota exceeded`. Lowering it keeps existing sandboxes |
-| Sandboxes per runner | Docker 1000; Firecracker derived from host memory ([slots](configuration.md#firecracker-slots)) | `SANDBOX_RUNNER_CAPACITY_TOTAL` | the API tries up to 3 runners within 5 s, then `503` `no_capacity`, `Retry-After: 1` |
-| Free space on a Firecracker runner's data volume | 5%, plus the volume cache's unused budget when the cache is on that volume | fixed; `SANDBOX_RUNNER_VOLUME_CACHE_MAX_BYTES` | creates and volume builds are refused like a full runner |
+| Sandboxes per tenant, code sandboxes included | 50 | `max_sandboxes` of the tenant. `SANDBOX_API_DEFAULT_MAX_SANDBOXES` gives the default. An admin key can set each value, `0` = no limit. A provisioner key can set 1 to the default. | `403` `tenant sandbox quota exceeded`. A lower quota keeps the sandboxes that exist. |
+| Sandboxes in the service, running and stopped | 1000 | `SANDBOX_RUNNER_CAPACITY_TOTAL`, `0` = no limit | `503` `no_capacity`, `Retry-After: 1` |
 
-Sandboxes created with an admin key count against no quota. The API knows a runner's usage from its last heartbeat (every 10 s), so a burst of creates can overshoot a Docker runner, which counts stopped sandboxes too and never refuses. A Firecracker runner refuses past its slots, and the API tries another. On Firecracker a stopped sandbox gives up its slot, so waking it needs a free one, otherwise `503` with no `Retry-After`; a stop with no room for its memory snapshot fails and the sandbox keeps running ([data volume](../internal/runner/runtime/firecracker.ee/README.md#data-volume)).
+Sandboxes that an admin key creates count toward no quota.
 
 ## Sandbox lifetime
 
-A sandbox has no maximum lifetime; it lives as long as it is used.
+A sandbox has no maximum lifetime. It lives while it is used.
 
 | Limit | Default | Set by |
 | --- | --- | --- |
-| Idle time before a sandbox is stopped, or deleted if `ephemeral` | 1 h | `SANDBOX_API_IDLE_STOP_AFTER` |
-| Idle time before a stopped sandbox is deleted; requests get `404` from then on | 24 h | `SANDBOX_API_IDLE_DELETE_AFTER` |
-| Extra wait before a delete | 1 min | `SANDBOX_API_IDLE_DELETE_SAFETY_BUFFER` |
-| How often the sweeper checks | 1 min | `SANDBOX_API_IDLE_SWEEP_INTERVAL` |
+| Idle time before a sandbox is stopped, or deleted if it is `ephemeral` | 1 h | `SANDBOX_API_IDLE_STOP_AFTER` |
+| Idle time before a stopped sandbox is deleted. Requests get `404` from then on. | 24 h | `SANDBOX_API_IDLE_DELETE_AFTER` |
+| Added wait before a delete | 1 min | `SANDBOX_API_IDLE_DELETE_SAFETY_BUFFER` |
+| Time between two runs of the sweeper | 1 min | `SANDBOX_API_IDLE_SWEEP_INTERVAL` |
 
-Exec, file and code sandbox task requests the sandbox served count as use, `GET /sandboxes/{id}` does not ([details](API.md#get-sandboxesid)). Use is recorded when a response starts, so a command that runs longer than the idle stop window can be stopped mid-run.
+[API.md](API.md#sandbox-activity) tells what counts as use. A command with no open stream does not count, so an idle stop can end it. Each code sandbox is ephemeral.
 
 ## Executions
 
 | Limit | Default | Set by | When reached |
 | --- | --- | --- | --- |
-| Run time of a command | 5 min | `timeout_ms` | the command is killed; the `exit` event has `timed_out: true` |
+| Run time of a command | 5 min | `timeout_ms` | The command is killed. The `exit` event has `timed_out: true`. |
 | Largest `timeout_ms` | 15 min | `SANDBOX_RUNNER_MAX_EXEC_TIMEOUT`, `0` = no limit | `400` |
-| Commands per sandbox | no limit | | a command outlives its stream, so the requests in progress do not cap them; until they exit or time out they share the sandbox's processes and memory, which also holds their kept output |
-| Output kept per execution | 16 MiB | `SANDBOX_EXEC_MAX_EVENT_BYTES` | the oldest events are dropped; asking for them gets `410`, and a stream that falls that far behind ends without `exit` |
-| How long a finished execution is kept | 10 min, checked every minute | `SANDBOX_EXEC_RETAIN` | `GET` answers `404`; a `POST` with the same `exec_id` runs the command again |
-| Cancelling with `DELETE` | 10 s | fixed | `503` |
+| Commands per sandbox | no limit | | A command continues after its stream ends, so the limit of requests in progress does not cap the commands. |
+| Output kept for each execution | 16 MiB | `SANDBOX_EXEC_MAX_EVENT_BYTES` | The oldest events are dropped. A request for them gets `410`. |
+| Time a completed execution is kept | 10 min, checked each minute | `SANDBOX_EXEC_RETAIN` | `GET` answers `404`. A `POST` with the same `exec_id` runs the command again. |
+| Cancel with `DELETE` | 10 s | fixed | `503` |
 
-Output arrives in pieces of at most 64 KiB; there is no limit on total output.
+One output event holds at most 64 KiB. There is no limit on the total output.
 
 ## Code sandbox tasks
 
 | Limit | Default | Set by | When reached |
 | --- | --- | --- | --- |
-| Run time of a task | required, no default | `spec.timeoutMs` | the task is cancelled; the stream ends with `error` code `timeout` |
-| Largest run time | 1 min, at most 15 min | `CODE_DAEMON_MAX_TASK_TIMEOUT` | a larger `spec.timeoutMs` is lowered to it |
-| Stopping a task after a timeout, a cancel or a closed stream | 5 s | fixed | the runtime is stopped at once, and its other tasks end with `error` code `crashed`. Later tasks in the sandbox fail |
-| Cancelling with `DELETE` | 10 s | fixed | `503` |
+| Run time of a task | required, no default | `spec.timeoutMs` | The task is cancelled. The stream ends with `error` code `timeout`. |
+| Largest run time | 1 min, at most 15 min | `CODE_DAEMON_MAX_TASK_TIMEOUT` | A larger `spec.timeoutMs` is lowered to it. |
+| Time to stop a task after a timeout, a cancel or a closed stream | 5 s | fixed | The runtime is stopped at once, and its other tasks end with `error` code `crashed`. Later tasks in the sandbox fail. |
+| Tasks at one time in a sandbox | `maxConcurrency` of the create, at most 32 | | |
+| Cancel with `DELETE` | 10 s | fixed | `503` |
+
+The limits on the files of a task are in [configuration.md](configuration.md#code-daemon).
 
 ## Sizes
 
 | Limit | Default | Set by | When reached |
 | --- | --- | --- | --- |
-| File upload, per request | 10 MiB | `SANDBOX_API_MAX_FILE_BYTES` and `SANDBOX_RUNNER_MAX_FILE_BYTES`; the lower wins | `400` `request body too large`. Appending can grow a file past it |
-| Code sandbox task request | 64 MiB of input files, plus 1 MiB for the `spec` and the multipart headers | `SANDBOX_API_MAX_TASK_INPUT_BYTES`, `SANDBOX_RUNNER_MAX_TASK_INPUT_BYTES` and `CODE_DAEMON_MAX_INPUT_BYTES`; the lowest wins | `400` `request body too large` |
-| Code sandbox memory | the `memoryMb` of the create, at most 1024 MB | `SANDBOX_RUNNER_CODE_MAX_MEMORY_MB` sets the maximum. The minimum, 64 MB, is fixed | `400` on create |
-| Code sandbox CPU | one core | `SANDBOX_RUNNER_CODE_CPU_PERCENT` | the sandbox is throttled |
-| File download | no limit | | |
-| File listing, copy, move | no limit | | |
-| `GET /sandboxes` | no paging | | |
-| Body of a create | 16 KiB | fixed | `400` |
-| Body of a tenant create or update | 4 KiB | fixed | `400` |
-| Body of an exec, copy or move | 1 MiB | fixed | `400` |
-
-## Sandbox volumes
-
-All fixed. [API.md](API.md#post-sandboxes) has the `volumes` field.
-
-| Limit | Value | When reached |
-| --- | --- | --- |
-| Volumes per sandbox, those left out included | 8 | `400` |
-| Mount path | absolute and clean, below `/mnt/`, at most 255 bytes; none the same as or below another of the sandbox | `400` |
-| Size of a sandbox's volumes on its runner: images by their size, tars by their size plus the room for their unpacked files | 10 GiB | a required volume: `422` `volume_too_large`; an optional one that doesn't fit after the required ones and the optional ones before it is left out (`too_large`) |
-| Download link a runner gets for a volume | valid 10 min | |
-
-## Shared volumes
-
-All fixed. [API.md](API.md#shared-volumes) has the routes.
-
-| Limit | Value | When reached |
-| --- | --- | --- |
-| Tar as published, plain or gzip | 4 GiB | `413` `too_large`, before the body is read |
-| Entries of the tar, plus the parent directories it does not list | 1,000,000 | `413` `too_large` |
-| File content in the tar | 4 GiB | `413` `too_large` |
-| Tar once decompressed, headers and padding included | 8 GiB | `413` `too_large` |
-| Image, with `SANDBOX_API_VOLUME_BUILD=firecracker` | 5 GiB | `413` `too_large` |
-| Volume on a runner: its image, or its tar plus its unpacked files | 10 GiB | `413` `too_large` |
-| Wait for a runner to build the image | 5 min | `503` `no_capacity`, `Retry-After: 30` |
-| One image build | 30 min | `502` `build_failed` (`timeout`) |
-| Path or link target of an entry | 4,095 bytes | `422` `invalid_tar` |
-| Name | 1–128 bytes of `a-z`, `0-9`, `.`, `_`, `-`; starts and ends with a letter or digit | `400` |
-| Names per volume, and volumes per name | 1 | `409` `name_mismatch` or `name_taken` |
-| Shared volumes, ready or being published | 1,000 | `409` `shared_volume_limit` |
-| Publishes in progress, per API replica | 2 | `429` `publish_limit`, `Retry-After: 30` |
-| A publish of a digest another request is publishing | | `409` `publish_in_progress`, `Retry-After: 30` |
-| `GET /shared-volumes` | no paging | |
-
-The tar and image limits keep a runner's download within `SANDBOX_RUNNER_VOLUME_FETCH_TIMEOUT`. With a builder, the image limit is reached before the entry limit, at about 580,000 entries. The entry limit bounds the memory the [volume builder](../internal/runner/runtime/firecracker.ee/README.md#volume-builder) spends on the entries. Publishes count against no tenant's requests in progress.
+| File upload, for each request | 10 MiB | `SANDBOX_API_MAX_FILE_BYTES` and `SANDBOX_RUNNER_MAX_FILE_BYTES`; the lower applies | `400` `request body too large`. Appends can make a file larger. |
+| Body of a task request | 64 MiB of input files, plus 1 MiB for the `spec` and the multipart headers | `SANDBOX_API_MAX_TASK_INPUT_BYTES`, `SANDBOX_RUNNER_MAX_TASK_INPUT_BYTES` and `CODE_DAEMON_MAX_INPUT_BYTES`; the lowest applies | `400` `request body too large` |
+| Memory of a code sandbox | `memoryMb` of the create, 64 MB to 1024 MB | `SANDBOX_RUNNER_CODE_MAX_MEMORY_MB` sets the maximum. The minimum is fixed. | `400` on create |
+| Body of `POST /sandboxes` | 16 KiB | fixed | `400` |
+| Body of `POST /code/sandboxes`, and of a tenant create or update | 4 KiB | fixed | `400` |
+| Body of an exec, copy or move request | 1 MiB | fixed | `400` |
+| File download, file listing, copy, move | no limit | | |
+| `GET /sandboxes`, `GET /admin/tenants` | no paging | | |
 
 ## Time limits on requests
 
 | What | Limit |
 | --- | --- |
-| Sending the request headers (API, runner and daemon) | 10 s |
-| Sending the whole request, so also an upload | 30 s; a shared volume publish instead: 1 min without a byte, 1 h in all |
+| Time to send the request headers | 10 s |
+| Time to send the full request, so also an upload | 30 s |
 | An idle keep-alive connection | 120 s |
-| A response, including a stream | no limit; 30 s on the API's dedicated metrics listener |
-| Creating a sandbox | 3 min on the runner; the API waits up to 4 min and finishes the create even if the client has gone |
-| Stopping, waking or deleting a sandbox on the runner | 2 min; the sweeper waits up to 3 min |
-| A started or woken sandbox's daemon to answer | 60 s |
-| `PUT`/`DELETE /admin/runners/{id}/cordon`, `GET /admin/scaler` | 10 s, 5 s |
+| A response, a stream included | no limit; 30 s on a `/metrics` listener of its own |
+| Create of a sandbox | 4 min. The service completes the create also when the client has gone. |
+| Start of a stopped sandbox | 2 min; 60 s for its daemon to answer |
+| Delete of a sandbox | 2 min |
+| Stop or delete of a sandbox by the sweeper | 3 min |
+| Shutdown of the service | 30 s for open requests, then 30 s to stop the sandboxes |
 
-The API sets no deadline on its request-path database calls or on a runner's response headers, so a database or runner that hangs holds requests until their clients give up.
-
-Each API replica uses at most 25 database connections, 1 with SQLite, and a request waits for a free one. With Postgres it opens up to `SANDBOX_API_IDLE_SWEEP_CONCURRENCY` + 5 more (13 by default) for sandbox locks. A create that names an `id`, a `DELETE /sandboxes/{id}` and a code sandbox delete each hold one until they finish (a delete by name holds one for each sandbox in turn), and a sweep holds up to `SANDBOX_API_IDLE_SWEEP_CONCURRENCY`, leaving 5 for requests on the sweeping replica; further ones wait. Size Postgres `max_connections` for both pools on every replica.
-
-## Resources per sandbox
-
-| Resource | Docker (Sysbox) | Firecracker |
-| --- | --- | --- |
-| Memory | 512 MB, `SANDBOX_RUNNER_DEFAULT_MEMORY_MB` | 512 MiB, fixed when the golden snapshot is built |
-| CPU | 1 core, `SANDBOX_RUNNER_DEFAULT_CPU_PERCENT` | 1 vCPU, fixed when the golden snapshot is built |
-| Processes | 256, `SANDBOX_RUNNER_DEFAULT_PIDS_MAX` | no limit set |
-| Disk | no quota, unless `SANDBOX_RUNNER_DEFAULT_DISK_QUOTA_MB` and a [quota pool](configuration.md#disk-quotas) | 2 GiB root filesystem, fixed when the template is built |
-| Network | egress `public` or `none`, chosen at create; no bandwidth limit | the same |
-
-On Docker, memory, CPU and process limits apply only with `SANDBOX_RUNNER_ENABLE_CGROUPS=true` (the default).
+The database is one SQLite file with one connection, so a request waits while another request uses the database.
 
 ## Retries
 
-`429` and `503` `no_capacity` carry `Retry-After: 1`, or `30` on a [shared volume](#shared-volumes) publish; other `503`s carry none. The [SDK](../sdk/README.md) does not read `Retry-After`. It retries `429`; `503` and network errors only for idempotent requests; and a create on `503` `no_capacity`, or on any `503` when it names an `id`. It retries up to 3 times after 200 ms, doubling up to 10 s, with jitter, and resumes a broken exec stream up to 10 times per command, 250 ms apart.
+`429` and `503` `no_capacity` have `Retry-After: 1`. The other `503`s have none, except a `POST /code/sandboxes` whose name changed during the create.
+
+The [SDK](../sdk/README.md) does not read `Retry-After`. It retries a `429`. It retries a `503` and a network error only for idempotent requests. It retries a create on `503` `no_capacity`. It retries up to 3 times, after 200 ms, then two times longer each time up to 10 s, with jitter. It resumes a broken exec stream up to 10 times for each command, 250 ms apart.

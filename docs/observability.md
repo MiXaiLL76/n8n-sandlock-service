@@ -1,307 +1,97 @@
 # Observability
 
-The service answers "why was this request slow?" with two things: a trace id
-that runs through every log event a request touches, and events wide enough that
-one line explains one operation. Metrics stay for aggregates and alerting.
+The service writes JSON log events to its standard output and can serve Prometheus metrics. A trace id joins the log events of one request.
+
+## Logs
+
+`SANDBOX_API_LOG_LEVEL` sets the minimum severity of all events of the service. With `debug`, each output line of a sandbox daemon becomes one `sandbox daemon` event with `sandbox_id` and `line` (at most 4 KiB). `SANDBOX_DAEMON_LOG_LEVEL` and `CODE_DAEMON_LOG_LEVEL` set what the daemons write ([configuration.md](configuration.md)).
+
+With Docker Compose, read the events with `docker compose logs --no-log-prefix sandbox-service`.
 
 ## Trace context
 
-The API establishes a [W3C trace context](https://www.w3.org/TR/trace-context/)
-for every request in its outermost middleware, then forwards it to the runner:
+The service makes a [W3C trace context](https://www.w3.org/TR/trace-context/) for each request.
 
-| Hop | Carrier |
-| --- | --- |
-| Client → API | `traceparent` HTTP header (optional, see [API.md](API.md#request-tracing)) |
-| API → runner (exec, files) | `traceparent` HTTP header on the proxied request |
-| API → runner (create, stop, delete) | `traceparent` gRPC metadata |
-| Runner → sandbox lifecycle | Go context, down to the create and wake events |
-
-Rules:
-
-- An inbound `traceparent` is adopted only if it is a valid W3C value, and only
-  its trace id, parent id, and flags are kept; anything else is replaced with a
-  freshly generated one. What the API logs and forwards to the runner is always
-  rebuilt from those parsed fields, so a caller cannot inject content into the
-  service's logs or make it relay bytes of their choosing.
-- `tracestate` is never read or logged. The HTTP hops forward it unchanged, like
-  any other header; the gRPC hop does not carry it.
-- Every event carries `trace_id`, the 32 hex character trace-id field of the
-  traceparent. That is the join key across processes.
-- A wake started by one request may be shared by others that arrive while it
-  runs, so the wake event carries the trace id of the request that started it.
+- A client can send a `traceparent` header ([API.md](API.md#request-tracing)). The service uses its trace id, parent id and flags only when the value is valid. For all other values it makes a new trace context.
+- The service builds the value that it logs from the fields that it read. So a client cannot put text of its choice into the log.
+- The service does not read or log `tracestate`.
+- `trace_id` is the trace id: 32 hexadecimal characters.
+- An event that the service logs with the context of a request has the `trace_id` of that request. The work in the background, such as the idle sweeper, has no trace id.
 
 ## Events
 
-Four log messages are canonical events: one line that explains one operation,
-and what the queries below select on.
+### `request` of the API
 
-| Event | Emitter | Emitted when |
-| --- | --- | --- |
-| `request` | API | A request finishes, including one rejected by middleware |
-| `request` | Runner | A request proxied from the API (exec, files) finishes |
-| `firecracker sandbox created` | Runner | A sandbox is created and its guest daemon answers |
-| `firecracker sandbox woke` | Runner | A stopped sandbox is restored and its guest daemon answers |
-| `firecracker guest died` | Runner | A microVM exited without the runner stopping it |
-| `docker guest died` | Runner | A sandbox container exited without the runner stopping it |
-| `docker sandbox recovered` | Runner | A restarted container's network policy was reapplied and its daemon answered |
-
-The runner's `request` event only records `trace_id`, `method`, `path`, and
-`duration_ms`; the API's is the wide one, and the runner's lifecycle events hold
-the detail of what happened underneath. Health and metrics routes are logged on
-neither binary.
-
-Diagnostics are the other lines the two binaries log. They are not part of this
-contract — no guarantee of one per operation, and their fields change with the
-code that emits them — but a diagnostic logged with a request's context also
-carries that request's `trace_id`, so the step a failed create died on comes
-back alongside its canonical event. The create path does this for runner
-selection, the gRPC create, and the store write.
-
-To get it in new code, log through `slog`'s context-taking functions
-(`InfoContext`, `ErrorContext`, and so on): the handler both binaries install
-adds the trace id whenever the context has one. Background work such as the
-idle sweeper has no request context and so no trace id.
-
-### API: one event per request
-
-The API emits exactly one `request` event per request, whatever the outcome:
+The API writes one `request` event for each request when the request ends. A request that a middleware refuses also gets one. `GET` and `HEAD` on `/healthz` and `/metrics` get none.
 
 | Field | Notes |
 | --- | --- |
-| `trace_id` | Join key for every other event of this request |
-| `method`, `path`, `query`, `status`, `duration_ms` | Always present |
-| `tenant_id` | Present for tenant-authenticated requests |
-| `sandbox_id`, `runner_id` | Present on create and on proxied sandbox routes |
-| `ttfb_ms` | Proxied routes: time until the runner's response headers arrived. For a streamed exec this is time to first byte, not the full response |
+| `trace_id`, `method`, `path`, `query`, `status`, `duration_ms` | Always |
+| `tenant_id` | Requests with a tenant key |
+| `sandbox_id` | Creates, deletes of code sandboxes, and the exec, file and task routes |
+| `sandbox_ids` | `DELETE /code/sandboxes/names/{name}`: the sandboxes that were deleted |
+| `ttfb_ms` | Exec, file and task routes: the time until the response headers of the runner. For a stream this is not the full response. |
+| `runner_redirect_status`, `runner_redirect_location` | Only when the runner answers with a redirect, which the API refuses with `502` |
 
-### Runner: one event per sandbox lifecycle operation
+### `request` of the runner
 
-The Firecracker runner emits `firecracker sandbox created` and
-`firecracker sandbox woke` with the full step breakdown:
+The runner is in the same process. It writes a second `request` event for each exec, file and task request, with `trace_id`, `method`, `path` and `duration_ms` only. The `path` of a task request starts with `/sandboxes/{id}`. To select the events of the API, select the events that have `status`.
 
-| Field | Notes |
-| --- | --- |
-| `trace_id` | Matches the API event for the request that caused the operation |
-| `sandbox_id`, `vm_id`, `slot` | Identity of the sandbox and the slot it occupies |
-| `op` | `create`, `ensure_running` or `recover`, matching the metric labels |
-| `recovered` | On a wake: whether it was a crash recovery rather than an ordinary wake |
-| `total_ms` | Whole operation |
-| `<step>_ms` | One field per step below |
+### Sandbox lifecycle
 
-Steps, in order:
+| Event | Level | Fields | When |
+| --- | --- | --- | --- |
+| `create sandbox succeeded`, `create code sandbox succeeded` | info | `trace_id`, `sandbox_id` | The sandbox is saved in the database |
+| `sandbox created` | info | `sandbox_id`, `block_egress`, `code` | The runner made the sandbox |
+| `sandbox daemon ended by itself` | warn | `sandbox_id`, `exit_code`, `signal`, `error` | The daemon of a sandbox ended and the service did not stop it |
+| `sandbox recovered` | info | `sandbox_id` | A request started such a sandbox again. That request gets `409 sandbox_restarted`. |
+| `sandbox stopped` | info | `sandbox_id`, `reason` (`idle`) | The sweeper stopped the sandbox |
+| `sandbox deleted` | info | `sandbox_id`; from the sweeper also `reason` (`idle`, `ephemeral`) | The runner removed the sandbox. The sweeper writes a second event. |
+| `idle sweep phase done` | info | `phase` (`stop`, `delete`, `ephemeral`), `candidates`, `acted`, `failed`, `elapsed` | One phase of a sweep ended and had candidates |
 
-| Step | Operation | What it covers |
-| --- | --- | --- |
-| `acquire_volumes` | create, with volumes | Get every volume image from the runner's cache, waiting for downloads |
-| `clone_rootfs` | create | Copy the template rootfs for the new sandbox |
-| `clone_snapshot` | create | Copy the golden memory and state snapshot |
-| `prepare_jail` | create, wake, recover | Jailer directory and device setup |
-| `setup_network` | create, wake, recover | Network namespace, tap device, and rules |
-| `start_jailer` | create, wake, recover | Launch the jailer and Firecracker process |
-| `wait_socket` | create, wake, recover | Wait for the Firecracker API socket |
-| `load_snapshot` | create, wake | Restore the VM from the snapshot |
-| `patch_volumes` | create, with volumes | Tell the guest each volume drive's size |
-| `cold_boot` | recover | Boot the sandbox's own rootfs, replacing the restore |
-| `start_proxy` | create, wake, recover | Start the host-side daemon proxy |
-| `probe_daemon` | create, wake, recover | First successful call to the in-guest daemon |
-| `mount_volumes` | create, recover | Volume mount request, after which the guest daemon drops root |
+### Failures
 
-A wake skips the two clone steps, since the sandbox's disk already exists, and
-`mount_volumes`. A recovery skips the clone steps too and swaps `load_snapshot`
-for `cold_boot` — the field to compare when reading recovery latency against an
-ordinary wake. `acquire_volumes` and `patch_volumes` appear only for sandboxes
-with volumes. In `sandbox_lifecycle_step_duration_seconds`, an
-`acquire_volumes` that waited for a download longer than 5 s lands above the
-top bucket; the event has its time, and
-`sandbox_volume_cache_download_duration_seconds` (buckets up to 600 s) the
-download's.
+The message of a failed create starts with `create sandbox failed:` or `create code sandbox failed:`. These events have `trace_id`, `sandbox_id` and `error`.
 
-### Runner: volumes
+`proxy: daemon request failed` and `exec proxy: daemon request failed` (warn, with `trace_id`, `sandbox_id`, `err`) give the cause of a `503` `daemon temporarily unavailable`.
 
-The attach and left-out events name `sandbox_id`, the volume's `drive`
-(Firecracker) or `index` (Docker) and `sha256`; the unpack events name the
-object's `scope` and `sha256`. None names the read URL or a path from inside
-a tar.
-
-| Event | Level | Notes |
-| --- | --- | --- |
-| `firecracker volume attached`, `docker volume attached` | info | At the end of a create that succeeded, per volume the sandbox has |
-| `firecracker volume left out`, `docker volume left out` | warn | At the end of a create that succeeded, per optional volume it left out; `reason` as in the echo, and for one left out by the cache its `err` |
-| `firecracker volume not mounted after cold boot` | warn | A cold boot's guest did not mount an optional volume the create had mounted; `reason` |
-| `volume cache unpack finished`, `volume cache unpack failed` | info, warn | Per `tar` the cache unpacked, after its download: `scope`, `sha256`, `duration_ms`, and the tree's `inodes` and `allocated_bytes`, or the `result` and `err` |
-
-### Runner: guest deaths
-
-`firecracker guest died` is emitted once when a microVM's process exits without
-the runner having killed it — a guest kernel panic, a host `SIGKILL` of the VMM,
-or a reboot from inside the guest. It has no `trace_id`: nothing requested it.
-
-| Field | Notes |
-| --- | --- |
-| `sandbox_id`, `vm_id`, `slot` | Identity of the sandbox and the slot it was on |
-| `err` | The wait error of the exited process, or null on a clean exit |
-
-The recovery that follows on the next request is the `firecracker sandbox woke`
-event with `op=recover` (behavior in
-[architecture.md](architecture.md#recovering-a-crashed-guest)).
-
-On the Docker runner, `docker guest died` (`sandbox_id`, `container_id`) comes
-from the runner's `docker events` stream, so a `docker event stream ended,
-reconnecting` warning is worth alerting on: while it is down, crashes go
-unreported and restarted sandboxes are served without their `409`. Neither gauge
-moves for a Docker crash — the container never leaves — so the death counter is
-the only signal. The repair is `docker sandbox recovered`, emitted once the
-restarted container's network policy has been reapplied.
+The other events are diagnostics. Their messages and fields change with the code.
 
 ## Metrics
 
-The step timings also go to `sandbox_lifecycle_step_duration_seconds{operation,step}`
-on the runner, for percentiles across the fleet. Use the events to take apart a
-single slow operation, the histogram to see whether it is representative.
+`SANDBOX_API_METRICS_ENABLED=true` serves `/metrics` ([configuration.md](configuration.md#metrics)). The label `role` is `api` for the API and `runner` for the runner of the process.
 
-Related series:
+| Series | Labels | Meaning |
+| --- | --- | --- |
+| `sandbox_http_requests_total` | `role`, `route`, `method`, `status` | Requests that ended |
+| `sandbox_http_request_duration_seconds` | `role`, `route`, `method` | Histogram of the request time |
+| `sandbox_http_requests_in_flight` | `role` | Requests in progress |
+| `sandbox_http_requests_limited_total` | `role`, `limit` | Requests refused with `429`: `limit="tenant"` with `role="api"`, `limit="sandbox"` with `role="runner"` |
+| `sandbox_sandbox_operations_total` | `role="api"`, `operation`, `result` | Create and delete requests for sandboxes and code sandboxes: `operation` is `create` or `delete` |
+| `sandbox_sandboxes_active` | `role="api"` | Sandboxes in the database, code sandboxes included |
+| `sandbox_container_operations_total` | `role="runner"`, `operation`, `result` | Lifecycle operations of the runner |
+| `sandbox_container_operation_duration_seconds` | `role="runner"`, `operation` | Histogram of their time, with buckets from 0.05 s to 120 s |
+| `go_*`, `process_*` | | Go runtime and process collectors |
 
-- `sandbox_guest_deaths_total` — one increment per guest death event on either
-  backend, for alerting on a crash rate the events alone would not surface.
-- `sandbox_recoveries_total{result}` — recovery attempts, one per crash rather
-  than one per request the crash stranded. Read against the death counter: deaths
-  without recoveries are crashed sandboxes nobody came back to, and
-  `result="error"` is one the runner could not bring back, including a sandbox
-  refused for want of capacity before any boot was attempted. `result` carries
-  `success` or `error`, the same pair as every other `result` label here.
-- `sandbox_volume_mount_requests_total{result}` — the guest volume mount request
-  of each Firecracker create and cold boot, once per request. `result` is
-  `success` when every drive mounted. A request where some did not counts
-  under the reason of the first in request order: `drive` (a drive could not
-  be read or flushed, or never showed its expected size), `mount_point` or
-  `mount`; whether that fails the create depends on the volume. A request
-  that failed as a whole fails the create or wake: `no_response`,
-  `invalid_request`, `invalid_answer` (an answer that doesn't fit the
-  request), `already_mounted`, `unsupported` (the daemon has no endpoint or no
-  root; a failure only when volumes were named), or `error`.
-- `sandbox_volumes_left_out_total{reason}` — optional volumes a create that
-  succeeded left out: `cache_full`, `timeout`, `download`, `unpack` (a `tar`
-  that breaks the volume tar rules or holds more than its counts, Docker),
-  or the guest's `drive`, `mount_point` or `mount` (Firecracker).
-- `sandbox_volume_cache_unpacks_total{result}` — `tar` objects the volume
-  cache unpacked after their download: `success`, `invalid` (the tar breaks
-  the volume tar rules or holds more than its counts), `full` (the disk filled
-  up), `timeout` (the fetch timeout ended the unpack or its wait for one of
-  the two unpack slots), `io`. A failed unpack fails the fetch and leaves
-  nothing on disk. `sandbox_volume_cache_unpack_duration_seconds` times the
-  unpacks that succeeded.
-- `sandbox_volume_builds_total{result}` — volume image builds asked of a
-  Firecracker runner. `result` is `success`; a failed build's reason: `tar`,
-  `too_large` or `no_space` (the tar's fault), `format`, `mount`, `fsck` or
-  `internal` (the runner's or its builder's), `timeout`; or why none ran:
-  `busy` (the runner's one build was running), `refused` (cordoned, not ready
-  or short of disk), `invalid_request`, `canceled`.
-  `sandbox_volume_build_duration_seconds` times the builds the runner
-  accepted, from the tar's first byte to the end of the call. Each build logs
-  `firecracker volume build finished` or `firecracker volume build failed`
-  with its sizes and step timings.
-- `sandbox_shared_volume_publishes_total{result}` — shared volume publishes on
-  the API: `created`, `exists`, or why one failed: `invalid_request`,
-  `invalid_tar`, `too_large`, `digest_mismatch`, `conflict`, `limit`,
-  `interrupted`, `build_failed`, `no_capacity`, `error`.
-  `sandbox_shared_volume_publish_duration_seconds` times the publishes that
-  created a volume.
-- `sandbox_shared_volume_builds_total{result}` — the API's calls to runners to
-  build a shared volume's image: `success`, `refused` (tried on another
-  runner), a failed build's reason as in `sandbox_volume_builds_total`,
-  `transport`, `error` (the volume store), or `unsupported` (a runner that
-  can't build: `SANDBOX_API_VOLUME_BUILD` doesn't match the runners).
-  `shared volume image built` logs the runner that built each image.
-- `sandbox_shared_volume_sweep_removals_total{state}` and
-  `sandbox_shared_volume_sweep_errors_total` — shared volumes the API's sweep
-  removed (`failed` or `deleted`), and errors during sweeps. A removal that
-  fails logs `shared volume sweep: purge failed` and is tried again on the next
-  sweep; a sweep that runs out of its 5 minutes logs
-  `shared volume sweep: out of time`.
-- `sandbox_create_volumes_total{result}` — the volumes of each create the API
-  saved: `attached`, or why one was left out, as `reason` in
-  [API.md](API.md#post-sandboxes). `create sandbox: volume left out` logs each
-  one left out. A runner that refuses volumes or echoes other ones fails the
-  create: `create sandbox failed: runner control create` or
-  `create sandbox failed: runner did not apply the requested volumes`. Check
-  that `SANDBOX_API_VOLUME_BUILD` matches the runners.
-- `sandbox_container_operation_duration_seconds{operation}` — the totals the
-  steps add up to, a recovery's under `operation="recover"` like its steps.
-- `sandbox_http_request_duration_seconds{role,route,method}` — end-to-end per
-  route on both binaries.
+- `route` is the route pattern, for example `/sandboxes/{id}`, not the path. A request that matches no route has `route="unmatched"`. `method` is `other` for a method that is not a standard HTTP method.
+- `result` is `success` or `error`.
+- `operation` of the runner is `create`, `stop`, `delete`, `ensure_running` (start of a stopped sandbox) or `recover` (start of a sandbox whose daemon ended by itself).
+- The names of the runner series say `container` because dashboards of the upstream service use these names.
+- When `/metrics` is on the API port, each scrape counts as `route="/metrics"`. With `SANDBOX_API_METRICS_LISTEN_ADDR` on another port it does not.
 
-Both binaries serve `/metrics` on the port that serves their API. The API can
-move its own to a dedicated port with `SANDBOX_API_METRICS_LISTEN_ADDR`, which
-also stops it recording its own scrapes as `route="/metrics"`.
+## Examples
 
-Full list in [configuration.md](configuration.md#metrics).
-
-## TLS certificates
-
-The API and the runner reload a renewed leaf from disk on the next handshake.
-To follow a renewal through both processes:
-
-- `tls certificate loaded` (`path`, `subject`, `serial`, `not_after`, `reload`):
-  a certificate this process presents, logged once per process for each
-  certificate it loads from a file.
-- `tls certificate reload failed, keeping the previous certificate` (warning):
-  the files changed but don't load. Logged again on each further change, and
-  otherwise at most once a minute while they stay broken.
-- `tls peer certificate first seen` (`subject`, `serial`, `not_after`): the first
-  authenticated request or call in which the other side presented this
-  certificate. The runner logs the API's client certificate (HTTP and control
-  gRPC); the API logs the runner's server certificate (proxy and control gRPC).
-- `http: TLS handshake error from <address>: …` (warning) on the API, with
-  `SANDBOX_API_VOLUME_STORE=local`: the volume-objects listener refused a peer,
-  for example one without a client certificate from the registration CA.
-- On the registration stream, `runner registered` on the API carries
-  `client_cert_serial` and `client_cert_not_after`, and `runner registration
-  stream established` on the runner carries `server_cert_serial` and
-  `server_cert_not_after`.
-
-`serial` is formatted like `openssl x509 -serial`, so it compares directly with
-the files. `sandbox_tls_certificate_expiry_timestamp_seconds{path}` (both
-binaries) is the expiry of the certificate the process presents on its next
-handshake. It picks up renewed files before every scrape, even while a
-long-lived connection still uses the older certificate; if they don't load, it
-stays at the previous certificate. Alert on it, for example when
-`sandbox_tls_certificate_expiry_timestamp_seconds - time() < 7 * 86400`, to
-catch a renewal that never reached the process as well as one that failed to
-load.
-
-## Working with the events
-
-Both binaries log JSON to stdout, so the examples below work on any log stream —
-`kubectl logs`, `journalctl -o cat`, or a log file from the e2e scripts.
-
-A runner's journal is not pure JSON: the runtime shells out through `sudo` for
-jail and network setup, and those lines land in the same unit. Select the events
-you want with `grep` before handing anything to `jq`.
-
-Everything one request touched, across both processes:
+All events of one request:
 
 ```sh
-cat api.log runner.log | jq 'select(.trace_id == "4bf92f3577b34da6a3ce929d0e0e4736")'
+docker compose logs --no-log-prefix sandbox-service \
+  | jq -R 'fromjson? | select(.trace_id == "4bf92f3577b34da6a3ce929d0e0e4736")'
 ```
 
-The ten slowest wakes, with their step breakdown:
+The ten slowest requests of the API:
 
 ```sh
-grep -a '"firecracker sandbox woke"' runner.log \
-  | jq -s 'sort_by(-.total_ms) | .[:10]'
-```
-
-Percentiles for every step of an operation. This runs on a stream of any size
-and prints a summary small enough to read over a remote shell:
-
-```sh
-grep -a '"firecracker sandbox created"' runner.log | jq -s '
-  . as $e
-  | (map(keys[] | select(endswith("_ms"))) | unique) as $steps
-  | {n: length,
-     steps: [$steps[] | . as $s
-       | {key: $s, value: (($e | map(.[$s]) | sort) as $v
-           | {p50: $v[(($v|length-1) * 0.5) | floor],
-              p95: $v[(($v|length-1) * 0.95) | round],
-              max: ($v | max)})}] | from_entries}'
+docker compose logs --no-log-prefix sandbox-service \
+  | jq -R 'fromjson? | select(.msg == "request" and .status != null)' \
+  | jq -s 'sort_by(-.duration_ms) | .[:10]'
 ```
