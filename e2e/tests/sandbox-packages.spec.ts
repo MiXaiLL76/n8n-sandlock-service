@@ -1,10 +1,13 @@
 import { test, expect } from '@playwright/test';
 import './matchers';
-import { createSandbox, deleteSandbox, exec, execWithTransientRetry } from './helpers';
+import { createSandbox, deleteSandbox, exec, execWithTransientRetry, internetEnv, realHome } from './helpers';
 
 // A sandbox has no root: /usr/local is read-only to it and apt-get is gone, so
-// every install lands under /home/user. Nothing in the sandbox can add the two
+// every install lands under its home. Nothing in the sandbox can add the two
 // install roots or the toolchain back, so these tests pin all three.
+//
+// The output of a command shows the real home, not /home/user. The installs
+// need the internet: behind a proxy, set E2E_SANDBOX_PROXY (see e2e/README.md).
 test.describe('sandbox package installation', () => {
   test('pip installs into the prebuilt venv', async () => {
     test.setTimeout(180_000);
@@ -16,18 +19,21 @@ test.describe('sandbox package installation', () => {
       );
       expect(prefix).toHaveSucceeded();
       expect(prefix.stdout.trim().split('\n')).toEqual([
-        '/home/user/venv/bin/pip',
-        '/home/user/venv',
+        `${realHome(id)}/venv/bin/pip`,
+        `${realHome(id)}/venv`,
       ]);
 
       // The same command against /usr/bin/python3 would be refused: Debian
       // marks its interpreter externally-managed.
-      const installed = await exec(id, 'pip install --no-input six', { timeoutMs: 120_000 });
+      const installed = await exec(id, 'pip install --no-input six', {
+        timeoutMs: 120_000,
+        env: internetEnv(),
+      });
       expect(installed).toHaveSucceeded();
 
       const imported = await exec(id, 'python3 -c "import six; print(six.__file__)"');
       expect(imported).toHaveSucceeded();
-      expect(imported.stdout).toContain('/home/user/venv');
+      expect(imported.stdout).toContain(`${realHome(id)}/venv`);
     } finally {
       await deleteSandbox(id);
     }
@@ -37,22 +43,25 @@ test.describe('sandbox package installation', () => {
     test.setTimeout(180_000);
     const id = await createSandbox();
     try {
-      const prefix = await execWithTransientRetry(id, 'npm config get prefix', {
+      // Not `npm config get prefix` or `npm prefix -g`: npm hides a sandbox ID
+      // in what it prints, and refuses to print a value that has one.
+      const prefix = await execWithTransientRetry(id, `grep '^prefix=' "$HOME/.npmrc"`, {
         timeoutMs: 60_000,
       });
       expect(prefix).toHaveSucceeded();
-      expect(prefix.stdout.trim()).toBe('/home/user/.npm-global');
+      expect(prefix.stdout.trim()).toBe(`prefix=${realHome(id)}/.npm-global`);
 
       const installed = await exec(id, 'npm install -g --ignore-scripts semver', {
         timeoutMs: 120_000,
+        env: internetEnv(),
       });
       expect(installed).toHaveSucceeded();
 
       // Resolving the name proves the prefix's bin is on PATH, not just that
       // the files exist.
-      const ran = await exec(id, 'semver 1.2.3');
+      const ran = await exec(id, 'command -v semver && semver 1.2.3');
       expect(ran).toHaveSucceeded();
-      expect(ran.stdout.trim()).toBe('1.2.3');
+      expect(ran.stdout.trim().split('\n')).toEqual([`${realHome(id)}/.npm-global/bin/semver`, '1.2.3']);
     } finally {
       await deleteSandbox(id);
     }
@@ -70,7 +79,7 @@ test.describe('sandbox package installation', () => {
         id,
         'mkdir -p /home/user/proj && cd /home/user/proj && npm init -y >/dev/null && ' +
           `npm install --ignore-scripts --no-audit semver >/dev/null && node -e "require('semver'); console.log('ok')"`,
-        { timeoutMs: 120_000 },
+        { timeoutMs: 120_000, env: internetEnv() },
       );
       expect(installed).toHaveSucceeded();
       expect(installed.stdout.trim()).toBe('ok');
