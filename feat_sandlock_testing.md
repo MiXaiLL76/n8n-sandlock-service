@@ -78,9 +78,24 @@ make test-sandlock
 CGO_ENABLED=1 go build -tags sandlock -o bin/sandbox-service ./cmd/sandbox-service
 ```
 
-Это первая компиляция `internal/sandlock/start_enabled.go`. Ошибки компиляции здесь ожидаемы и чинятся на месте.
+Тесты с тегом запускают настоящие песочницы: `internal/sandlock` — политика через `Start`, `internal/runner/runtime/sandlock` — рантайм с настоящим `sandbox-daemon`. Они покрывают проверки 1–7 раздела 9 ТЗ и таблицы 6 и 7 этого гайда. Демон и вспомогательный `internal/sandlocktest/probe` тесты собирают сами (`go build`), шаблон home создают сами; интернет и root не нужны.
 
-Тестов, которые запускают настоящую песочницу, в репозитории пока нет: их надо написать на этом шаге (файлы с `//go:build sandlock` в `internal/sandlock` и `internal/runner/runtime/sandlock`). Минимум: probe проходит; create, exec, stop, wake, delete; две песочницы не видят друг друга.
+Если Landlock нет или ABI меньше 6, эти тесты пропускаются с объяснением. Если Landlock есть, а песочница не стартует (например, стандартный seccomp-профиль Docker), они падают.
+
+Если Go на хосте нет, тесты запускаются в контейнере `golang:1.27-bookworm` от имени пользователя хоста. Библиотека распакована в `$S`, как в варианте без root:
+
+```bash
+mkdir -p "$HOME/.cache/sandlock-go"
+docker run --rm --user "$(id -u):$(id -g)" --security-opt seccomp=unconfined \
+  -e HOME=/cache/home -e GOCACHE=/cache/build -e GOMODCACHE=/cache/mod -e GOFLAGS=-buildvcs=false \
+  -e HTTP_PROXY="${http_proxy:-}" -e HTTPS_PROXY="${https_proxy:-}" \
+  -v "$HOME/.cache/sandlock-go:/cache" \
+  -v "$S/usr/local/lib/libsandlock_ffi.so:/usr/local/lib/libsandlock_ffi.so:ro" \
+  -v "$S/usr/local/include/sandlock.h:/usr/local/include/sandlock.h:ro" \
+  -v "$S/usr/local/lib/pkgconfig/sandlock.pc:/usr/local/lib/pkgconfig/sandlock.pc:ro" \
+  -v "$PWD:/src" -w /src \
+  golang:1.27-bookworm bash -c 'mkdir -p "$HOME" && make test-sandlock'
+```
 
 ## 3. Запуск сервиса без Docker
 
