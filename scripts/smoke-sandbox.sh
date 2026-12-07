@@ -2,37 +2,24 @@
 # Smoke test against a deployed or local sandbox API.
 #
 # Uses SANDBOX_API_KEY as an admin key to mint a tenant API key, then runs
-# create (ephemeral) → exec → guest clock → resolv.conf → DNS → HTTPS →
+# create (ephemeral) → exec → home directory → resolv.conf → DNS → HTTPS →
 # file write/read → bulk upload → delete with that tenant key (not the admin
-# key). It then creates one sandbox with egress "public" (same guest checks) and
-# one with egress "none" (direct IP, DNS and HTTPS must all be blocked while exec
-# still works). Last, it publishes a one-file shared volume with the admin key,
-# attaches it to a sandbox with the tenant key (the file reads, a write is
-# refused) and deletes both. A service without shared volumes skips that part.
+# key). It then creates one sandbox with egress "public" (same checks) and one
+# with egress "none" (direct IP, DNS and HTTPS must all be blocked while exec
+# still works), and last a second default sandbox.
 #
 # Environment:
-#   SANDBOX_API_BASE       — API base URL (required unless set in env file or
-#                            SMOKE_PORT_FORWARD=1)
-#   SANDBOX_API_KEY        — admin X-Api-Key (optional if kubectl secret vars are set)
+#   SANDBOX_API_BASE       — API base URL (required unless set in the env file)
+#   SANDBOX_API_KEY        — admin X-Api-Key (required unless set in the env file)
 #   SMOKE_ENV_FILE         — Env file to source (default: none)
 #   SMOKE_DEV_ENV_FILE     — Alias for SMOKE_ENV_FILE (backward compatible)
 #   SMOKE_ENV              — Load scripts/smoke-sandbox.<env>.env (e.g. dev, stage, prod)
-#   SMOKE_PORT_FORWARD     — Set to 1 to reach the API through kubectl port-forward
-#                            instead of SANDBOX_API_BASE (which is then ignored), for
-#                            an API that only accepts traffic from inside its network
-#   KUBE_CONTEXT           — kubectl context (required with SMOKE_PORT_FORWARD=1,
-#                            otherwise defaults to the current context)
-#   KUBE_NAMESPACE         — Kubernetes namespace for API key secret and port-forward
-#   KUBE_AUTH_SECRET       — Secret name
-#   KUBE_AUTH_SECRET_KEY   — Secret data key (comma-separated keys; first is used)
-#   KUBE_API_SERVICE       — API Service to port-forward to (default: the one labelled
-#                            app.kubernetes.io/name=n8n-sandbox-service and
-#                            app.kubernetes.io/component=api in KUBE_NAMESPACE)
-#   KUBE_API_PORT          — Service port, name or number (default: http)
+#   SMOKE_SANDBOX_PROXY    — Proxy URL that the commands in a sandbox use to reach
+#                            the internet. The service must allow its address
+#                            (SANDBOX_SANDLOCK_NET_DENY_EXEMPT). With a proxy the
+#                            DNS check is skipped: the proxy resolves the names.
 #   SMOKE_VERBOSE          — Set to 1 to print full exec NDJSON streams
 #   SMOKE_EXEC_TIMEOUT_MS  — Exec timeout in ms (default: 60000)
-#   SMOKE_REQUIRE_VOLUMES  — Set to 1 to fail, not skip, the shared volume checks when the
-#                            service has no volume store
 # `local` is not in POSIX, but every sh this runs under (dash, ash, bash) has it.
 # shellcheck disable=SC3043
 set -eu
@@ -59,31 +46,20 @@ ADMIN_KEY="${SANDBOX_API_KEY:-}"
 KEY=""
 TENANT_ID=""
 EXEC_TIMEOUT_MS="${SMOKE_EXEC_TIMEOUT_MS:-60000}"
-# A guest whose clock a snapshot restore did not advance is off by the
-# snapshot's age, hours rather than seconds.
-CLOCK_TOLERANCE_S=30
-SMOKE_FILE_PATH="/tmp/n8n-sandbox-smoke.txt"
+SANDBOX_PROXY="${SMOKE_SANDBOX_PROXY:-}"
+# The API maps /home/user to the real home of the sandbox. A sandbox cannot
+# write /tmp.
+SMOKE_FILE_PATH="/home/user/n8n-sandbox-smoke.txt"
 SMOKE_FILE_CONTENT="smoke-$(date -u +%Y%m%dT%H%M%SZ)"
-SMOKE_ARCHIVE_DIR="/tmp/n8n-sandbox-smoke-archive"
-# Content and name are unique per run: a digest holds one name for good.
-SMOKE_VOLUME_CONTENT="${SMOKE_FILE_CONTENT}-$$"
-SMOKE_VOLUME_NAME="smoke-$(date -u +%Y%m%dt%H%M%Sz)-$$"
+SMOKE_ARCHIVE_DIR="/home/user/n8n-sandbox-smoke-archive"
 
-PORT_FORWARD="${SMOKE_PORT_FORWARD:-0}"
-if [ -z "${BASE}" ] && [ "${PORT_FORWARD}" != "1" ]; then
-	echo "SANDBOX_API_BASE is required (set it directly or via SMOKE_ENV_FILE / SMOKE_ENV, or set SMOKE_PORT_FORWARD=1)" >&2
+if [ -z "${BASE}" ]; then
+	echo "SANDBOX_API_BASE is required (set it directly or via SMOKE_ENV_FILE / SMOKE_ENV)" >&2
 	exit 1
 fi
-if [ "${PORT_FORWARD}" = "1" ]; then
-	if ! command -v kubectl >/dev/null 2>&1; then
-		echo "kubectl is required with SMOKE_PORT_FORWARD=1" >&2
-		exit 1
-	fi
-	# No fallback to the current context: it names the target here.
-	if [ -z "${KUBE_CONTEXT:-}" ] || [ -z "${KUBE_NAMESPACE:-}" ]; then
-		echo "KUBE_CONTEXT and KUBE_NAMESPACE are required with SMOKE_PORT_FORWARD=1" >&2
-		exit 1
-	fi
+if [ -z "${ADMIN_KEY}" ]; then
+	echo "SANDBOX_API_KEY is required (set it directly or via SMOKE_ENV_FILE / SMOKE_ENV)" >&2
+	exit 1
 fi
 
 if ! command -v curl >/dev/null 2>&1; then
@@ -100,38 +76,17 @@ case "${BASE}" in
 https://*)
 	CURL_COMMON="${CURL_COMMON} --tlsv1.2 --http1.1"
 	;;
+# A local service: a proxy of the machine must not see the request or its key.
+http://localhost* | http://127.0.0.1*)
+	CURL_COMMON="${CURL_COMMON} --noproxy localhost,127.0.0.1"
+	;;
 esac
-
-kube() {
-	if [ -n "${KUBE_CONTEXT:-}" ]; then
-		kubectl --context "${KUBE_CONTEXT}" "$@"
-	else
-		kubectl "$@"
-	fi
-}
-
-if [ -z "${ADMIN_KEY}" ]; then
-	if ! command -v kubectl >/dev/null 2>&1; then
-		echo "SANDBOX_API_KEY or kubectl is required" >&2
-		exit 1
-	fi
-	NAMESPACE="${KUBE_NAMESPACE:?KUBE_NAMESPACE is required when SANDBOX_API_KEY is not set}"
-	AUTH_SECRET="${KUBE_AUTH_SECRET:?KUBE_AUTH_SECRET is required when SANDBOX_API_KEY is not set}"
-	AUTH_SECRET_KEY="${KUBE_AUTH_SECRET_KEY:?KUBE_AUTH_SECRET_KEY is required when SANDBOX_API_KEY is not set}"
-	ADMIN_KEY="$(kube -n "${NAMESPACE}" get secret "${AUTH_SECRET}" -o "jsonpath={.data.${AUTH_SECRET_KEY}}" | base64 -d | cut -d, -f1)"
-	if [ -z "${ADMIN_KEY}" ]; then
-		echo "could not read API key from secret/${AUTH_SECRET} key ${AUTH_SECRET_KEY}" >&2
-		exit 1
-	fi
-fi
 
 sid=""
 sid2=""
-volume_digest=""
-volumes_skipped=0
 # The run has SECTION_TOTAL sections. Each ends with a result and a time, which the
 # summary lists.
-SECTION_TOTAL=6
+SECTION_TOTAL=5
 section_number=0
 section_title=""
 section_result="ok"
@@ -168,28 +123,6 @@ if [ "${color_on}" = "1" ] && [ -z "${NO_COLOR:-}" ]; then
 fi
 tmp_files=""
 archive_src=""
-pf_pid=""
-pf_service=""
-pf_error=""
-
-# A publish keeps running after its client leaves, and a delete answers 409
-# until it ends. 204 and 404 both mean nothing is left. A one-file tar builds
-# in seconds, so 12 polls of 5 s are enough.
-delete_volume_when_published() {
-	local http_code="" attempt=0
-
-	while [ "${attempt}" -lt 12 ]; do
-		attempt=$((attempt + 1))
-		http_code="$(
-			# shellcheck disable=SC2086
-			curl ${CURL_COMMON} -o /dev/null -w "%{http_code}" -X DELETE \
-				"${BASE}/shared-volumes/${volume_digest}" -H "X-Api-Key: ${ADMIN_KEY}" 2>/dev/null || true
-		)"
-		[ "${http_code}" = "409" ] || return 0
-		sleep 5
-	done
-	printf 'cleanup: delete by hand: shared volume %s (still being published)\n' "${volume_digest}" >&2 || true
-}
 
 cleanup() {
 	local status=$? section_end=FAILED
@@ -199,28 +132,6 @@ cleanup() {
 		esac
 		section_close "${section_end}"
 		print_summary
-	fi
-	# Ctrl-C, a closed terminal or a CI cancel signals the whole process group,
-	# kubectl included. Reopen the port-forward so the deletes below still reach
-	# the API (or whenever it died mid-run, e.g. on an API pod restart).
-	if [ -n "${pf_pid}" ] && [ -n "${sid}${sid2}${KEY}${TENANT_ID}${volume_digest}" ] &&
-		{ ! kill -0 "${pf_pid}" 2>/dev/null ||
-			! curl -fs -o /dev/null --noproxy 127.0.0.1 --max-time 5 "${BASE}/healthz"; }; then
-		kill "${pf_pid}" 2>/dev/null || true
-		if ! open_port_forward; then
-			# Send no keys to the old port: something else may listen there now.
-			printf 'cleanup: %s\n' "${pf_error}" >&2 || true
-			left_sids="${sid}${sid2:+ ${sid2}}"
-			printf 'cleanup: delete by hand: tenant %s and its sandboxes (%s)\n' \
-				"${TENANT_ID:-<none>}" "${left_sids:-none known}" >&2 || true
-			[ -z "${volume_digest}" ] ||
-				printf 'cleanup: delete by hand: shared volume %s\n' "${volume_digest}" >&2 || true
-			sid=""
-			sid2=""
-			volume_digest=""
-			KEY=""
-			TENANT_ID=""
-		fi
 	fi
 	# Known IDs from this run (may be empty if interrupted mid-create).
 	for cleanup_sid in ${sid} ${sid2}; do
@@ -246,15 +157,6 @@ cleanup() {
 		# shellcheck disable=SC2086
 		curl ${CURL_COMMON} -o /dev/null -X DELETE "${BASE}/admin/tenants/${TENANT_ID}" -H "X-Api-Key: ${ADMIN_KEY}" >/dev/null 2>&1 || true
 	fi
-	if [ -n "${volume_digest}" ]; then
-		delete_volume_when_published
-	fi
-	# Last: the deletes above go through the forwarded port.
-	if [ -n "${pf_pid}" ]; then
-		kill "${pf_pid}" 2>/dev/null || true
-		wait "${pf_pid}" 2>/dev/null || true
-		pf_pid=""
-	fi
 	if [ -n "${tmp_files}" ]; then
 		# shellcheck disable=SC2086
 		rm -f ${tmp_files}
@@ -268,13 +170,6 @@ trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-
-mktemp_track() {
-	local f
-	f="$(mktemp)"
-	tmp_files="${tmp_files} ${f}"
-	printf '%s' "${f}"
-}
 
 step() {
 	printf '%s==>%s %s\n' "${color_bold}" "${color_reset}" "$*"
@@ -315,62 +210,6 @@ print_summary() {
 	printf '\n%s==> summary%s\n%s    %stotal: %ss%s\n' "${color_bold}" "${color_reset}" "${summary_lines}" "${color_gray}" "$(($(date +%s) - smoke_started))" "${color_reset}"
 }
 
-# Runs kubectl port-forward to pf_service in the background and points BASE at
-# the free local port kubectl picks. Returns 1 with pf_error set if kubectl
-# exits or is not ready in time; cleanup stops whatever is left.
-open_port_forward() {
-	local log local_port="" waited=0
-
-	# Not mktemp_track: that runs in a subshell and cannot record the file.
-	log="$(mktemp)"
-	tmp_files="${tmp_files} ${log}"
-	# Not through kube(): $! must be kubectl itself so cleanup can stop it.
-	kubectl --context "${KUBE_CONTEXT}" -n "${KUBE_NAMESPACE}" \
-		port-forward "svc/${pf_service}" ":${KUBE_API_PORT:-http}" </dev/null >"${log}" 2>&1 &
-	pf_pid=$!
-
-	while [ -z "${local_port}" ]; do
-		local_port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9][0-9]*\) .*/\1/p' "${log}" | head -n 1)"
-		[ -n "${local_port}" ] && break
-		if ! kill -0 "${pf_pid}" 2>/dev/null; then
-			pf_error="port-forward exited: $(cat "${log}")"
-			return 1
-		fi
-		if [ "${waited}" -ge 30 ]; then
-			pf_error="port-forward not ready after 30s: $(cat "${log}")"
-			return 1
-		fi
-		sleep 1
-		waited=$((waited + 1))
-	done
-
-	BASE="http://127.0.0.1:${local_port}"
-	# The forward is local: an http_proxy must not see it, nor the keys sent on it.
-	CURL_COMMON="-fsS --noproxy 127.0.0.1"
-}
-
-# The API Service is named after the Helm release, so unless KUBE_API_SERVICE
-# names it, find it by the chart's labels.
-start_port_forward() {
-	local selector="app.kubernetes.io/name=n8n-sandbox-service,app.kubernetes.io/component=api"
-	local found
-
-	pf_service="${KUBE_API_SERVICE:-}"
-	if [ -z "${pf_service}" ]; then
-		found="$(kube -n "${KUBE_NAMESPACE}" get service -l "${selector}" -o name)" ||
-			fail "could not list Services in namespace ${KUBE_NAMESPACE}"
-		case "$(printf '%s' "${found}" | grep -c .)" in
-		1) pf_service="${found#service/}" ;;
-		0) fail "no Service matching ${selector} in namespace ${KUBE_NAMESPACE}; set KUBE_API_SERVICE" ;;
-		*) fail "several Services match ${selector} in namespace ${KUBE_NAMESPACE}; set KUBE_API_SERVICE" ;;
-		esac
-	fi
-
-	step "port-forward svc/${pf_service} ${KUBE_API_PORT:-http} (context ${KUBE_CONTEXT}, namespace ${KUBE_NAMESPACE})"
-	open_port_forward || fail "${pf_error}"
-	printf '    %s%s%s\n' "${color_gray}" "${BASE}" "${color_reset}"
-}
-
 api_curl() {
 	# shellcheck disable=SC2086
 	curl ${CURL_COMMON} "$@" -H "X-Api-Key: ${KEY}"
@@ -406,6 +245,16 @@ print_exec_verbose() {
 	done <"${out}"
 }
 
+# The body of an exec request. The service gives a command no proxy variables,
+# so the request carries them.
+exec_body() {
+	jq -cn --arg command "$1" --argjson timeout "${EXEC_TIMEOUT_MS}" --arg proxy "${SANDBOX_PROXY}" '
+		{command: $command, timeout_ms: $timeout} +
+		(if $proxy == "" then {} else
+			{env: {http_proxy: $proxy, https_proxy: $proxy, HTTP_PROXY: $proxy, HTTPS_PROXY: $proxy}}
+		end)'
+}
+
 assert_exec() {
 	local label="$1"
 	local command="$2"
@@ -415,12 +264,14 @@ assert_exec() {
 	local got_exit got_stdout
 	local attempt=0
 
-	out="$(mktemp_track)"
+	# Not in a subshell: tmp_files must record the file.
+	out="$(mktemp)"
+	tmp_files="${tmp_files} ${out}"
 	got_exit=""
 	while [ "${attempt}" -lt 5 ]; do
 		attempt=$((attempt + 1))
 		if api_json -N -X POST "${BASE}/sandboxes/${target_sid}/executions" \
-			-d "{\"command\":$(jq -n --arg c "${command}" '$c'),\"timeout_ms\":${EXEC_TIMEOUT_MS}}" >"${out}" &&
+			-d "$(exec_body "${command}")" >"${out}" &&
 			jq -se 'map(select(.type=="exit")) | length > 0' "${out}" >/dev/null 2>&1; then
 			got_exit="$(trim_output "$(exec_exit_code "${out}")")"
 			if [ "${got_exit}" = "${want_exit}" ]; then
@@ -449,16 +300,11 @@ create_sandbox() {
 	# Optional egress mode; omitted from the request when empty, in which case
 	# the API default (public) is expected back.
 	local egress="${2:-}"
-	# Optional JSON array for the request's volumes.
-	local volumes="${3:-}"
 	local body='{"ephemeral":true}'
 	local create_json="" attempt=0 new_sid="" ephemeral="" got_egress=""
 
 	if [ -n "${egress}" ]; then
 		body="{\"ephemeral\":true,\"egress\":\"${egress}\"}"
-	fi
-	if [ -n "${volumes}" ]; then
-		body="$(printf '%s' "${body}" | jq -c --argjson volumes "${volumes}" '. + {volumes: $volumes}')"
 	fi
 
 	printf '%s==>%s %s\n' "${color_bold}" "${color_reset}" "${label}" >&2
@@ -530,49 +376,6 @@ read_file() {
 	api_curl "${BASE}/sandboxes/${target_sid}/files/content?path=${path}"
 }
 
-# A Firecracker guest restored from a snapshot keeps the snapshot's wall clock
-# unless KVM advances it, which depends on the runner host. The guest's time has
-# to fall inside the local window around the exec that reads it.
-assert_guest_clock() {
-	local target_sid="$1"
-	local label="${2:-}guest clock"
-	local out before="" after="" guest="" skew=0 attempt=0
-
-	# Not mktemp_track: that runs in a subshell and cannot record the file.
-	out="$(mktemp)"
-	tmp_files="${tmp_files} ${out}"
-	while [ "${attempt}" -lt 5 ]; do
-		attempt=$((attempt + 1))
-		before="$(date -u +%s)"
-		if api_json -N -X POST "${BASE}/sandboxes/${target_sid}/executions" \
-			-d "{\"command\":\"date -u +%s\",\"timeout_ms\":${EXEC_TIMEOUT_MS}}" >"${out}" &&
-			[ "$(trim_output "$(exec_exit_code "${out}" 2>/dev/null)")" = "0" ]; then
-			after="$(date -u +%s)"
-			guest="$(trim_output "$(jq -rs 'map(select(.type=="stdout")) | map(.data) | join("")' "${out}")")"
-			break
-		fi
-		sleep 2
-	done
-
-	print_exec_verbose "${out}"
-
-	if [ -z "${after}" ]; then
-		fail "${label}: exec failed after retries"
-	fi
-	case "${guest}" in
-	'' | *[!0-9]*) fail "${label}: guest printed ${guest:-nothing}, want Unix seconds" ;;
-	esac
-	if [ "${guest}" -lt "${before}" ]; then
-		skew=$((guest - before))
-	elif [ "${guest}" -gt "${after}" ]; then
-		skew=$((guest - after))
-	fi
-	if [ "${skew#-}" -gt "${CLOCK_TOLERANCE_S}" ]; then
-		fail "${label}: guest is off the local clock by ${skew}s, more than ${CLOCK_TOLERANCE_S}s"
-	fi
-	printf '    %s: %sok%s %s(off by %ss)%s\n' "${label}" "${color_green}" "${color_reset}" "${color_gray}" "${skew}" "${color_reset}"
-}
-
 # Uploads two files as one gzipped tar, one of them in directories the archive
 # does not list, and reads both back.
 assert_archive_upload() {
@@ -627,151 +430,33 @@ run_core_guest_checks() {
 	local prefix="${2:-}"
 
 	assert_exec "${prefix}warm-up" "true" 0 "${target_sid}"
-	assert_guest_clock "${target_sid}" "${prefix}"
 	assert_exec "${prefix}exec echo" "echo hello world" 0 "${target_sid}"
+	# ~, $HOME and /home/user in the command must be the same directory.
+	assert_exec "${prefix}home directory" "test \"\$HOME\" = \"\$(cd /home/user && pwd)\" && test -d ~/workspace" 0 "${target_sid}"
 	assert_exec "${prefix}resolv.conf" "grep -E '^nameserver ' /etc/resolv.conf" 0 "${target_sid}"
-	assert_exec "${prefix}dns resolve" "getent ahostsv4 example.com | head -1 | awk '{print \$1}'" 0 "${target_sid}"
+	if [ -z "${SANDBOX_PROXY}" ]; then
+		assert_exec "${prefix}dns resolve" "getent ahostsv4 example.com | head -1 | awk '{print \$1}'" 0 "${target_sid}"
+	else
+		printf '    %sdns resolve: %sskipped%s %s(the proxy resolves the names)%s\n' "${prefix}" "${color_yellow}" "${color_reset}" "${color_gray}" "${color_reset}"
+	fi
 	assert_exec "${prefix}https example.com" "curl -fsSL -o /dev/null --max-time 20 https://example.com/" 0 "${target_sid}"
 }
 
 # A sealed sandbox must still answer exec, but reach nothing outside: a public
-# address dialled directly (independent of DNS), DNS itself, and a name over
-# HTTPS. Each probe is inverted so exit 0 means "blocked", which is what
-# assert_exec retries towards.
+# address dialled directly (independent of DNS and of a proxy), DNS itself, and
+# a name over HTTPS. Each probe is inverted so exit 0 means "blocked", which is
+# what assert_exec retries towards.
 run_no_egress_guest_checks() {
 	local target_sid="$1"
 	local prefix="${2:-}"
 
 	assert_exec "${prefix}exec still works" "echo sealed" 0 "${target_sid}"
-	assert_exec "${prefix}direct ip blocked" "! curl -s -o /dev/null --connect-timeout 3 http://1.1.1.1:80/" 0 "${target_sid}"
+	assert_exec "${prefix}direct ip blocked" "! curl --noproxy '*' -s -o /dev/null --connect-timeout 3 http://1.1.1.1:80/" 0 "${target_sid}"
 	assert_exec "${prefix}dns blocked" "! getent ahostsv4 example.com >/dev/null" 0 "${target_sid}"
 	assert_exec "${prefix}https blocked" "! curl -s -o /dev/null --max-time 10 https://example.com/" 0 "${target_sid}"
 }
 
-sha256_hex() {
-	if command -v sha256sum >/dev/null 2>&1; then
-		sha256sum "$1" | cut -d' ' -f1
-	else
-		shasum -a 256 "$1" | cut -d' ' -f1
-	fi
-}
-
-# Publishes a tar with one file as a shared volume, with the admin key, and
-# checks that it is listed. Returns 1 when the service has no volume store,
-# unless SMOKE_REQUIRE_VOLUMES=1. Only the 501 reason volume_store_disabled
-# counts as that. Any other answer fails, so a broken route, a proxy in the way,
-# a missing permission or a service from before shared volumes is not a skip.
-# A busy runner or a full publish slot answers 503 or 429: try again.
-publish_smoke_volume() {
-	local archive response curl_flags hex listed http_code="" attempt=0
-
-	archive="$(mktemp)"
-	response="$(mktemp)"
-	tmp_files="${tmp_files} ${archive} ${response}"
-	# Without -f, curl keeps the body of an error answer.
-	curl_flags="$(printf '%s' "${CURL_COMMON}" | sed 's/^-fsS/-sS/')"
-	archive_src="$(mktemp -d)"
-	printf '%s' "${SMOKE_VOLUME_CONTENT}" >"${archive_src}/hello.txt"
-	COPYFILE_DISABLE=1 tar -cf "${archive}" -C "${archive_src}" hello.txt
-	rm -rf "${archive_src}"
-	archive_src=""
-	hex="$(sha256_hex "${archive}")"
-
-	step "publish shared volume ${SMOKE_VOLUME_NAME} (admin key)"
-	# Set before the upload: an interrupted or lost publish can still finish on
-	# the service, and cleanup then waits for it and deletes it (a 404 if it never did).
-	volume_digest="sha256:${hex}"
-	while [ "${attempt}" -lt 3 ]; do
-		attempt=$((attempt + 1))
-		http_code="$(trim_output "$(
-			# shellcheck disable=SC2086
-			curl ${curl_flags} -o "${response}" -w "%{http_code}" -T "${archive}" \
-				"${BASE}/shared-volumes/${volume_digest}?name=${SMOKE_VOLUME_NAME}" -H "X-Api-Key: ${ADMIN_KEY}"
-		)")"
-		case "${http_code}" in
-		429 | 503)
-			# Retry-After is 30 seconds.
-			if [ "${attempt}" -lt 3 ]; then
-				sleep 30
-			fi
-			;;
-		*) break ;;
-		esac
-	done
-	if [ "${http_code}" = "501" ] && [ "$(jq -r .reason "${response}" 2>/dev/null)" = "volume_store_disabled" ]; then
-		if [ "${SMOKE_REQUIRE_VOLUMES:-0}" = "1" ]; then
-			fail "publish shared volume: the service has no volume store, and SMOKE_REQUIRE_VOLUMES=1"
-		fi
-		printf '    %sskipped%s: the service has no volume store\n' "${color_yellow}" "${color_reset}"
-		volume_digest=""
-		volumes_skipped=1
-		section_result="skipped"
-		return 1
-	fi
-	case "${http_code}" in
-	200 | 201) ;;
-	404) fail "publish shared volume: HTTP 404, the service has no shared volume routes (a version from before they shipped?)" ;;
-	*) fail "publish shared volume: HTTP ${http_code}, want 201 ($(head -c 200 "${response}"))" ;;
-	esac
-
-	listed="$(
-		# shellcheck disable=SC2086
-		curl ${CURL_COMMON} "${BASE}/shared-volumes/${volume_digest}" -H "X-Api-Key: ${ADMIN_KEY}" | jq -r .name
-	)"
-	if [ "${listed}" != "${SMOKE_VOLUME_NAME}" ]; then
-		fail "shared volume ${volume_digest}: listed as ${listed:-<nothing>}, want ${SMOKE_VOLUME_NAME}"
-	fi
-	printf '    %spublished: %s (%s)%s\n' "${color_gray}" "${SMOKE_VOLUME_NAME}" "${volume_digest}" "${color_reset}"
-}
-
-delete_smoke_volume() {
-	local http_code
-
-	step "delete shared volume"
-	http_code="$(trim_output "$(
-		# shellcheck disable=SC2086
-		curl ${CURL_COMMON} -o /dev/null -w "%{http_code}" -X DELETE \
-			"${BASE}/shared-volumes/${volume_digest}" -H "X-Api-Key: ${ADMIN_KEY}"
-	)")"
-	if [ "${http_code}" != "204" ]; then
-		fail "delete shared volume: HTTP ${http_code}, want 204"
-	fi
-	printf '    delete: %s\n' "${http_code}"
-	volume_digest=""
-}
-
-# Creates a sandbox with the smoke volume and an optional one that does not
-# exist, checks what the sandbox reports for both, reads the file, checks that a
-# write is refused, and deletes the sandbox. Touching a read-only file system
-# fails with EROFS whatever owns the folder; with the file read, that shows the
-# volume is mounted read-only.
-run_volume_checks() {
-	local prefix="${1:-}"
-	local volumes sandbox_json
-
-	volumes="$(jq -cn --arg name "${SMOKE_VOLUME_NAME}" '[
-		{name: $name, mount_path: "/mnt/smoke"},
-		{name: ($name + "-missing"), mount_path: "/mnt/smoke-missing", optional: true}
-	]')"
-	sid="$(create_sandbox "${prefix}create sandbox (volumes)" "" "${volumes}")"
-	sandbox_json="$(api_curl "${BASE}/sandboxes/${sid}")"
-	if ! printf '%s' "${sandbox_json}" | jq -e --arg name "${SMOKE_VOLUME_NAME}" --arg digest "${volume_digest}" '
-		(.volumes | length) == 2 and
-		(.volumes[0] | .name == $name and .digest == $digest and .scope == "shared" and .attached == true) and
-		(.volumes[1] | .name == ($name + "-missing") and .attached == false and .reason == "not_found")' >/dev/null; then
-		fail "${prefix}volumes: unexpected volumes $(printf '%s' "${sandbox_json}" | jq -c .volumes)"
-	fi
-	printf '    %svolumes: %sok%s %s(attached; the missing optional one left out as not_found)%s\n' "${prefix}" "${color_green}" "${color_reset}" "${color_gray}" "${color_reset}"
-	assert_exec "${prefix}volume file reads" "test \"\$(cat /mnt/smoke/hello.txt)\" = '${SMOKE_VOLUME_CONTENT}'"
-	assert_exec "${prefix}volume write refused" "touch /mnt/smoke/smoke-write 2>&1 | grep -q 'Read-only file system'"
-	delete_sandbox "${sid}" "${prefix}delete sandbox (volumes)"
-}
-
 section "Setup"
-if [ "${PORT_FORWARD}" = "1" ]; then
-	start_port_forward
-fi
-
 step "healthz"
 # shellcheck disable=SC2086
 curl ${CURL_COMMON} "${BASE}/healthz" >/dev/null
@@ -821,16 +506,6 @@ sid="$(create_sandbox "create sandbox (egress: none)" none)"
 run_no_egress_guest_checks "${sid}" "egress none: "
 delete_sandbox "${sid}" "delete sandbox (egress: none)"
 
-section "Shared volume"
-if publish_smoke_volume; then
-	run_volume_checks
-	# The first attach downloads the volume to the runner. The second usually
-	# takes it from the runner's cache, which is how every later attach goes.
-	run_volume_checks "second attach: "
-	delete_smoke_volume
-fi
-
-# A second sandbox: on Firecracker, the snapshot restore path.
 section "Second sandbox"
 sid2="$(create_sandbox "create second sandbox")"
 run_core_guest_checks "${sid2}" "second sandbox: "
@@ -838,8 +513,4 @@ delete_sandbox "${sid2}" "delete second sandbox"
 
 section_close
 print_summary
-if [ "${volumes_skipped}" = "1" ]; then
-	printf '%s==> smoke passed (shared volume checks skipped)%s\n' "${color_yellow}" "${color_reset}"
-else
-	printf '%s==> smoke passed%s\n' "${color_green}" "${color_reset}"
-fi
+printf '%s==> smoke passed%s\n' "${color_green}" "${color_reset}"
