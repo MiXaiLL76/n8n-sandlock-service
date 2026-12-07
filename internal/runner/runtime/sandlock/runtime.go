@@ -67,11 +67,13 @@ type Runtime struct {
 	available    func() error
 	startProcess func(spec sandlockpolicy.Spec, output io.Writer, argv ...string) (sandlockpolicy.Process, error)
 	seedHome     func(ctx context.Context, templateDir, home string) error
-	waitDaemon   func(ctx context.Context, sandboxID string, exited <-chan struct{}) error
+	waitDaemon   waitFunc
 	// interfaceAddresses returns the addresses of the service itself.
 	interfaceAddresses func() []netip.Addr
 	peerProcessID      func(connection net.Conn) (int, error)
 	daemonSettings     func() map[string]string
+	codeDaemonSettings func() map[string]string
+	waitCodeDaemon     waitFunc
 
 	wakes singleflight.Group
 
@@ -99,10 +101,12 @@ func New(config Config) *Runtime {
 		interfaceAddresses: localAddresses,
 		peerProcessID:      peerProcessID,
 		daemonSettings:     daemonSettingsFromEnvironment,
+		codeDaemonSettings: codeDaemonSettingsFromEnvironment,
 		ready:              make(chan struct{}),
 		sandboxesByID:      make(map[string]*sandbox),
 	}
 	runtime.waitDaemon = runtime.waitForDaemon
+	runtime.waitCodeDaemon = runtime.waitForCodeDaemon
 	// Every runner client reaches a daemon through its socket.
 	runnerruntime.UseDaemonDialer(runtime.dialDaemon)
 	return runtime
@@ -227,7 +231,8 @@ func clampInt32(value int) int32 {
 	return int32(min(value, math.MaxInt32)) //nolint:gosec // The value is capped.
 }
 
-// CreateSandbox makes the directory of a sandbox and starts its daemon.
+// CreateSandbox makes the directory of a sandbox and starts its daemon. The
+// daemon of a code sandbox starts later, with the first task.
 func (r *Runtime) CreateSandbox(ctx context.Context, sandboxID string, opts *runnerruntime.CreateOptions) (*runnerruntime.SandboxInfo, error) {
 	if err := r.Ready(ctx); err != nil {
 		return nil, err
@@ -235,17 +240,22 @@ func (r *Runtime) CreateSandbox(ctx context.Context, sandboxID string, opts *run
 	if opts == nil {
 		opts = &runnerruntime.CreateOptions{}
 	}
-	if opts.CodeOpts != nil {
-		return nil, runnerruntime.ErrCodeSandboxesUnsupported
-	}
 	if !validSandboxID(sandboxID) {
 		return nil, fmt.Errorf("sandbox ID must have %d to %d letters, digits or hyphens", minSandboxIDBytes, maxSandboxIDBytes)
+	}
+
+	var code *codeMeta
+	if opts.CodeOpts != nil {
+		var err error
+		if code, err = r.newCodeMeta(opts.CodeOpts); err != nil {
+			return nil, err
+		}
 	}
 
 	created := &sandbox{
 		id:        sandboxID,
 		directory: sandboxDirectory(r.config.DataDir, sandboxID),
-		meta:      meta{BlockEgress: opts.BlockEgress(), CreatedAt: time.Now().UTC()},
+		meta:      meta{BlockEgress: opts.BlockEgress(), CreatedAt: time.Now().UTC(), Code: code},
 	}
 	created.transition.Lock()
 	defer created.transition.Unlock()
@@ -266,12 +276,15 @@ func (r *Runtime) CreateSandbox(ctx context.Context, sandboxID string, opts *run
 		r.discard(created)
 		return nil, err
 	}
-	slog.Info("sandbox created", "sandbox_id", sandboxID, "block_egress", created.meta.BlockEgress)
+	slog.Info("sandbox created", "sandbox_id", sandboxID, "block_egress", created.meta.BlockEgress, "code", code != nil)
 	return sandboxInfo(sandboxID), nil
 }
 
 func (r *Runtime) buildSandbox(ctx context.Context, created *sandbox) error {
-	if err := makeSandboxDirectories(created.directory); err != nil {
+	if created.meta.Code != nil {
+		return buildCodeSandbox(created)
+	}
+	if err := makeSandboxDirectories(created.directory, homeDirName, runDirName, tmpDirName); err != nil {
 		return fmt.Errorf("create sandbox directory: %w", err)
 	}
 	if err := r.seedHome(ctx, r.config.TemplateDir, homePath(created.directory)); err != nil {
@@ -472,10 +485,8 @@ func (r *Runtime) startDaemon(ctx context.Context, managed *sandbox) error {
 	if err != nil {
 		return fmt.Errorf("make daemon token: %w", err)
 	}
-	spec := r.spec(managed)
-	spec.Environment["SANDBOX_DAEMON_TOKEN"] = token
-	process, err := r.startProcess(spec, &logWriter{sandboxID: managed.id},
-		r.config.DaemonPath, "--listen-addr", "unix:"+socket)
+	spec, command, wait := r.daemonStart(managed, socket, token)
+	process, err := r.startProcess(spec, &logWriter{sandboxID: managed.id}, command...)
 	if err != nil {
 		return fmt.Errorf("start sandbox: %w", err)
 	}
@@ -486,7 +497,7 @@ func (r *Runtime) startDaemon(ctx context.Context, managed *sandbox) error {
 	r.mutex.Unlock()
 	go r.watch(managed, process, exited)
 
-	if err := r.waitDaemon(ctx, managed.id, exited); err != nil {
+	if err := wait(ctx, managed.id, exited); err != nil {
 		stopContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
 		defer cancel()
 		if stopErr := r.stopDaemon(stopContext, managed); stopErr != nil {
@@ -594,15 +605,19 @@ func (r *Runtime) spec(managed *sandbox) sandlockpolicy.Spec {
 	if len(allow) > 0 {
 		spec.NetAllowBind = r.config.Network.AllowBind
 	}
+	r.limitCPU(&spec, r.config.DefaultCPUPercent)
+	return spec
+}
 
+// limitCPU sets the CPU limit of a sandbox, as a percentage of one core.
+func (r *Runtime) limitCPU(spec *sandlockpolicy.Spec, percent int) {
 	// Up to one core is a throttle. More than one core is a set of cores:
 	// sandlock throttles to at most one.
-	cores := (r.config.DefaultCPUPercent + 99) / 100
+	cores := (percent + 99) / 100
 	spec.ReportedCPUs = uint32(cores) //nolint:gosec // The configuration is positive.
-	if r.config.DefaultCPUPercent <= 100 {
-		spec.MaxCPUPercent = uint8(r.config.DefaultCPUPercent) //nolint:gosec // At most 100.
+	if percent <= 100 {
+		spec.MaxCPUPercent = uint8(percent) //nolint:gosec // At most 100.
 	} else {
 		spec.CPUCores = sandlockpolicy.FirstCores(r.resources, cores)
 	}
-	return spec
 }

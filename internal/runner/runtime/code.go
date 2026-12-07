@@ -17,7 +17,11 @@ var ErrCodeSandboxesUnsupported = errors.New("runner does not support code sandb
 // CodeOptions makes a sandbox a code sandbox: it starts from the code image
 // and runs the code daemon.
 type CodeOptions struct {
+	// Runtime is the name of the runtime that runs the tasks.
+	Runtime  string
 	MemoryMB int64
+	// MaxConcurrency is the number of tasks that can run at one time.
+	MaxConcurrency int
 }
 
 func validateCodeSandboxOptions(options *CodeOptions, egress Egress) error {

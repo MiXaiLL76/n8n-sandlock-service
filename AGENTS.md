@@ -28,6 +28,14 @@ After modifying anything under `sdk/`, run:
 make sdk-test
 ```
 
+After modifying anything under `code-runtime/`, run:
+
+```sh
+make code-runtime-test
+```
+
+It needs Node 26.
+
 After modifying shell scripts, run:
 
 ```sh

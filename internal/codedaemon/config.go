@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/mixaill76/n8n-sandlock-service/internal/daemonlisten"
 	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
 )
 
@@ -22,10 +23,17 @@ const (
 	maxTaskTimeoutCap = 15 * time.Minute
 )
 
-var errMissingCommand = errors.New("missing command for runtime")
+var (
+	errMissingCommand = errors.New("missing command for runtime")
+	errTokenMissing   = errors.New("CODE_DAEMON_TOKEN is necessary when CODE_DAEMON_LISTEN_ADDR is a Unix socket")
+)
 
 type Config struct {
+	// ListenAddr is a TCP address, or "unix:" and the path of a Unix socket.
 	ListenAddr string
+	// Token, when set, must start each connection to the daemon. Read from
+	// CODE_DAEMON_TOKEN.
+	Token string
 	// AllowLocalClients disables the check that rejects requests from inside
 	// the sandbox. Only for debugging and local development.
 	AllowLocalClients bool
@@ -43,6 +51,13 @@ type Config struct {
 func LoadConfig() (Config, error) {
 	cfg := Config{ListenAddr: ":8081", MaxConcurrency: 1, RuntimeLogWrites: defaultRuntimeLogWrites}
 	envvar.String("CODE_DAEMON_LISTEN_ADDR", &cfg.ListenAddr)
+	// Read with os.Getenv: the token is used as it is, with no trimming.
+	cfg.Token = os.Getenv("CODE_DAEMON_TOKEN")
+	// A Unix socket has no client address, so only the token can tell the
+	// runner from a process of the sandbox.
+	if daemonlisten.IsUnix(cfg.ListenAddr) && cfg.Token == "" {
+		return Config{}, errTokenMissing
+	}
 	if err := envvar.Bool("CODE_DAEMON_ALLOW_LOCAL_CLIENTS", &cfg.AllowLocalClients); err != nil {
 		return Config{}, err
 	}

@@ -13,9 +13,9 @@ SHELL_FILES := $(shell git ls-files '*.sh')
 # empty to check all code: make lint LINT_BASE=
 LINT_BASE ?= origin/main
 
-.PHONY: all daemon service test test-sandlock clean docker fmt fmt-check vet lint shell-fmt shell-fmt-check shell-lint check-shell-files playground up down smoke sdk sdk-install sdk-build sdk-typecheck sdk-test sdk-fmt sdk-fmt-check sdk-lint
+.PHONY: all daemon code-daemon service code-runtime-test test test-sandlock clean docker fmt fmt-check vet lint shell-fmt shell-fmt-check shell-lint check-shell-files playground up down smoke sdk sdk-install sdk-build sdk-typecheck sdk-test sdk-fmt sdk-fmt-check sdk-lint
 
-all: daemon service
+all: daemon code-daemon service
 
 ## fmt: Format all Go files.
 fmt:
@@ -63,6 +63,10 @@ check-shell-files:
 daemon:
 	CGO_ENABLED=0 GOOS=linux go build -o $(BINDIR)/sandbox-daemon ./cmd/daemon
 
+## code-daemon: Build the daemon of the code sandboxes (static, Linux).
+code-daemon:
+	CGO_ENABLED=0 GOOS=linux go build -o $(BINDIR)/code-daemon ./cmd/code-daemon
+
 # Without the sandlock tag the binary builds on any machine but cannot start a
 # sandbox. The image builds it with the tag (see Dockerfile).
 ## service: Build the service without sandlock support (Linux). For a compile check.
@@ -72,6 +76,10 @@ service:
 ## playground: Start the playground UI (http://localhost:5173).
 playground: sdk-install sdk-build
 	cd playground && npm install && npm start
+
+## code-runtime-test: Install the packages of the n8n-js runtime and run its tests.
+code-runtime-test:
+	cd code-runtime/n8n-js && npm ci --ignore-scripts && node --test
 
 ## test: Run all tests with the race detector. They start no sandbox.
 test:

@@ -81,6 +81,12 @@ func newHarness(t *testing.T, change func(*Config)) *harness {
 	if change != nil {
 		change(&config)
 	}
+	if config.CodeDaemonPath == "" {
+		config.CodeDaemonPath = filepath.Join(t.TempDir(), "no-code-daemon")
+	}
+	if config.CodeRuntimeDir == "" {
+		config.CodeRuntimeDir = filepath.Join(t.TempDir(), "no-code-runtime")
+	}
 	h := &harness{Runtime: New(config)}
 	h.available = func() error { return nil }
 	h.daemonSettings = func() map[string]string { return map[string]string{"SANDBOX_EXEC_RETAIN": "1m"} }
@@ -104,6 +110,7 @@ func newHarness(t *testing.T, change func(*Config)) *harness {
 		defer h.mutex.Unlock()
 		return h.errWait
 	}
+	h.waitCodeDaemon = h.waitDaemon
 	h.Prepare(t.Context())
 	if err := h.Ready(t.Context()); err != nil {
 		t.Fatalf("runtime not ready: %v", err)
@@ -262,7 +269,10 @@ func skipUnlessLinux(t *testing.T) {
 
 func TestConfigRejectsGrantsThatOpenTheDataDir(t *testing.T) {
 	skipUnlessLinux(t)
-	base := Config{DataDir: "/var/lib/sandbox", TemplateDir: "/opt/sandbox/template", DaemonPath: "/usr/local/bin/sandbox-daemon"}
+	base := Config{
+		DataDir: "/var/lib/sandbox", TemplateDir: "/opt/sandbox/template", DaemonPath: "/usr/local/bin/sandbox-daemon",
+		CodeDaemonPath: "/usr/local/bin/code-daemon", CodeRuntimeDir: "/opt/sandbox/code-runtime",
+	}
 	if err := base.validate(); err != nil {
 		t.Fatalf("valid configuration: %v", err)
 	}
@@ -272,6 +282,9 @@ func TestConfigRejectsGrantsThatOpenTheDataDir(t *testing.T) {
 		"readable data dir":      func(c *Config) { c.ReadablePaths = []string{"/var/lib/sandbox"} },
 		"readable child":         func(c *Config) { c.ReadablePaths = []string{"/var/lib/sandbox/sandboxes"} },
 		"readable not clean":     func(c *Config) { c.ReadablePaths = []string{"/opt/../var/lib"} },
+		"runtime in data dir":    func(c *Config) { c.CodeRuntimeDir = "/var/lib/sandbox/code-runtime" },
+		"runtime is a parent":    func(c *Config) { c.CodeRuntimeDir = "/var" },
+		"runtime not absolute":   func(c *Config) { c.CodeRuntimeDir = "code-runtime" },
 		"data dir in system":     func(c *Config) { c.DataDir = "/usr/share/sandbox" },
 		"data dir with a space":  func(c *Config) { c.DataDir = "/var/lib/sand box" },
 		"data dir with a dollar": func(c *Config) { c.DataDir = "/var/lib/$x" },

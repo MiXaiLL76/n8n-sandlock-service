@@ -17,9 +17,9 @@ client ─ REST (X-Api-Key) ─▶ sandbox-service
 ```
 
 - `cmd/sandbox-service` holds the API and the runner. The API reaches the runner through an in-process listener (`internal/inprocess`), not through a port.
-- A sandbox is one [sandlock](https://github.com/multikernel/sandlock) sandbox that runs `sandbox-daemon`. Each command the daemon starts inherits the confinement.
-- The runner reaches a daemon through the Unix socket `run/daemon.sock` in the directory of the sandbox. The sandbox can write that directory, so the runner uses a connection only if the process that listens is the daemon it started, and the daemon serves a connection only after it got its token (`SANDBOX_DAEMON_TOKEN`, new for each start).
-- Source: `internal/sandlock` (policy and start), `internal/runner/runtime/sandlock` (lifecycle), `internal/daemon` (the daemon).
+- A sandbox is one [sandlock](https://github.com/multikernel/sandlock) sandbox that runs `sandbox-daemon`. Each command the daemon starts inherits the confinement. A [code sandbox](#code-sandboxes) runs `code-daemon` in the same way.
+- The runner reaches a daemon through the Unix socket `run/daemon.sock` in the directory of the sandbox. The sandbox can write that directory, so the runner uses a connection only if the process that listens is the daemon it started, and the daemon serves a connection only after it got its token (`SANDBOX_DAEMON_TOKEN` or `CODE_DAEMON_TOKEN`, new for each start).
+- Source: `internal/sandlock` (policy and start), `internal/runner/runtime/sandlock` (lifecycle), `internal/daemon` (the sandbox daemon), `internal/codedaemon` (the code daemon), `internal/daemonlisten` (socket and token), `code-runtime/` (the runtimes of code sandboxes).
 
 Sandlock makes no mount, PID, network or user namespace. Landlock confines the file system, signals and abstract Unix sockets in the kernel. A seccomp supervisor in the service process confines the network, filters `/proc` and enforces the limits.
 
@@ -85,6 +85,34 @@ The mapping is for compatibility. It is not a security boundary: Landlock keeps 
 
 The image holds the template at `/opt/sandbox/template`: a Python virtual environment, and `workspace` with the packages of `sandbox-workspace/`. On create the runtime copies it with `cp -a --reflink=auto`, replaces the template path in the scripts of the virtual environment, and writes `.npmrc`.
 
+## Code sandboxes
+
+A code sandbox ([API](API.md#code-sandboxes)) runs the tasks of the n8n Code node. It is one sandlock sandbox that runs `code-daemon`, and the daemon starts one runtime process for all tasks of the sandbox.
+
+| Topic | Behaviour |
+| --- | --- |
+| Create | Makes `<data>/sandboxes/<id>/{work,run,tmp}` and starts no process. The first task starts the daemon and the runtime (less than 1 s). |
+| Files | Reads the system paths and the runtime in `/opt/sandbox/code-runtime`. Writes `work`, `run` and `tmp`. No home, no `/shared`, no `SANDBOX_SANDLOCK_READABLE_PATHS`. |
+| Network | None. |
+| Memory | `memoryMb` of the create plus `SANDBOX_SANDLOCK_CODE_MEMORY_OVERHEAD_MB`. The daemon and Node reserve about 700 MB before a task runs, and sandlock counts reserved memory. |
+| CPU, processes | `SANDBOX_RUNNER_CODE_CPU_PERCENT`, `SANDBOX_RUNNER_DEFAULT_PIDS_MAX`. |
+| Stop, wake, delete, restart | As for other sandboxes. A stop ends the runtime, so the next task starts a new one. |
+
+Runtimes:
+
+| `runtime` | State |
+| --- | --- |
+| `n8n-js` | `code-runtime/n8n-js/runtime.cjs`. It reads and writes version 1 of the n8n task format (`@n8n/code-task-contract`) and makes the built-ins (`$input`, `$json`, `$('Node')`) with the `n8n-workflow` package of the version in `code-runtime/n8n-js/package.json`. `runtimeVersion` of the create is stored and not used. |
+| `n8n-python` | Not in the image. A create gets `502`. The n8n task format has no Python tasks. |
+
+`code-runtime/runtimes.json` lists the runtimes. Root owns `/opt/sandbox/code-runtime` in the image, so no sandbox and not the service can change the code that all code sandboxes run.
+
+A task that changes `$execution.customData` or the workflow static data does not return the change: the result has no `customData` and no `staticData`.
+
+The runtime cannot stop a task. At a timeout or a cancel the daemon stops the runtime after 5 s. Later tasks of that sandbox then fail, and the client must delete the sandbox. A task that takes more memory than the limit ends the runtime in the same way.
+
+The vm context of a task is not a boundary. Task code can get the Node process and then has what the sandbox has: its three directories, no network, and the token of its own daemon. The token gives it no more, because the daemon runs in the same confinement.
+
 ## Network
 
 All sandboxes share the network of the container.
@@ -133,6 +161,13 @@ The variables of the upstream API (`SANDBOX_API_*`) keep their meaning, except t
 | `SANDBOX_SANDLOCK_SHARED_DIR` | `/shared` | A directory every sandbox can read, at the same path. Empty for none. A directory that does not exist is left out. |
 | `SANDBOX_SANDLOCK_READABLE_PATHS` | empty | More read-only paths for every sandbox, comma-separated. |
 | `SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME` | `true` | Map `/home/user` in command text. |
+| `SANDBOX_API_CODE_SANDBOXES_ENABLED`, `SANDBOX_RUNNER_CODE_SANDBOXES_ENABLED` | `true` in the image | Serve the code sandbox routes and create code sandboxes. Set the two to the same value. |
+| `SANDBOX_RUNNER_CODE_MAX_MEMORY_MB` | `1024` | The largest `memoryMb` a create can ask for. |
+| `SANDBOX_RUNNER_CODE_CPU_PERCENT` | `100` | CPU limit of a code sandbox, as `SANDBOX_RUNNER_DEFAULT_CPU_PERCENT`. |
+| `SANDBOX_SANDLOCK_CODE_MEMORY_OVERHEAD_MB` | `1024` | Added to `memoryMb` of a code sandbox. |
+| `SANDBOX_SANDLOCK_CODE_DAEMON_PATH` | `/usr/local/bin/code-daemon` | The code daemon binary. Code sandboxes must be able to read it. |
+| `SANDBOX_SANDLOCK_CODE_RUNTIME_DIR` | `/opt/sandbox/code-runtime` | The runtime registry and the runtimes. |
+| `CODE_DAEMON_MAX_TASK_TIMEOUT`, `CODE_DAEMON_MAX_INPUT_BYTES`, `CODE_DAEMON_MAX_OUTPUT_BYTES`, `CODE_DAEMON_MAX_FILES`, `CODE_DAEMON_RUNTIME_LOG_WRITES`, `CODE_DAEMON_LOG_LEVEL` | see [configuration](configuration.md#code-daemon) | Set them on the service. It gives them to each code daemon. |
 | `SANDBOX_SANDLOCK_NET_DENY_PRIVATE` | `true` | Deny the private and special ranges. |
 | `SANDBOX_SANDLOCK_NET_DENY_LOOPBACK` | `true` | Deny loopback. |
 | `SANDBOX_SANDLOCK_NET_DENY_EXEMPT` | empty | IP addresses and CIDR ranges that stay reachable in the denied ranges, comma-separated. |
@@ -145,8 +180,8 @@ The data dir must be short enough for a Unix socket path: `<data>/sandboxes/<id>
 
 | Feature | Behaviour |
 | --- | --- |
-| Volumes on create, shared volumes | Removed. A create that names `volumes` gets `400`. Use `/shared`. |
-| Code sandboxes (`/code/sandboxes`) | Leave `SANDBOX_API_CODE_SANDBOXES_ENABLED` unset. |
+| Volumes on create, shared volumes | Removed. A create with an optional volume reports it as not attached; a volume that is not optional gets `400`. Use `/shared`. |
+| Code sandboxes with the `n8n-python` runtime | `502`. See [Code sandboxes](#code-sandboxes). |
 | Disk quota | None. |
 | Root in the sandbox | None, as upstream. |
 

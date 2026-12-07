@@ -294,8 +294,10 @@ func createCodeSandbox(r *http.Request, s codeSandboxStore, control SandboxContr
 
 	sandboxID := generateUUID()
 	requested := &runnerruntime.CreateOptions{
-		Egress:   runnerruntime.EgressNone,
-		CodeOpts: &runnerruntime.CodeOptions{MemoryMB: int64(req.MemoryMb)},
+		Egress: runnerruntime.EgressNone,
+		CodeOpts: &runnerruntime.CodeOptions{
+			Runtime: req.Runtime, MemoryMB: int64(req.MemoryMb), MaxConcurrency: req.MaxConcurrency,
+		},
 	}
 
 	now := time.Now().Unix()

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/mixaill76/n8n-sandlock-service/internal/daemonlisten"
 )
 
 // Daemon serves runner requests over HTTP inside the sandbox.
@@ -36,7 +38,11 @@ func New(cfg Config) *Daemon {
 	}
 }
 
-// Handler registers the runner's routes and applies the client source guard by default.
+// Handler registers the runner's routes. Without a token it applies the
+// client source guard by default. With a token the listener lets in only the
+// connections that sent it. That keeps out the processes of other sandboxes.
+// A task of this sandbox can read the token from /proc, which gives it no
+// more than it has: it runs in the confinement of the daemon.
 func (d *Daemon) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -48,7 +54,7 @@ func (d *Daemon) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /tasks", d.handleTask)
 	mux.HandleFunc("DELETE /tasks/{taskId}", d.handleCancel)
-	if d.cfg.AllowLocalClients {
+	if d.cfg.AllowLocalClients || d.cfg.Token != "" {
 		return mux
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,9 +93,12 @@ func isLocalAddress(ip net.IP) bool {
 
 // Run opens the listener and serves until the context is canceled or serving fails.
 func (d *Daemon) Run(ctx context.Context) error {
-	listener, err := net.Listen("tcp", d.cfg.ListenAddr)
+	listener, err := daemonlisten.Listen(d.cfg.ListenAddr)
 	if err != nil {
 		return err
+	}
+	if d.cfg.Token != "" {
+		listener = daemonlisten.WithToken(listener, d.cfg.Token)
 	}
 	return d.serve(ctx, listener)
 }

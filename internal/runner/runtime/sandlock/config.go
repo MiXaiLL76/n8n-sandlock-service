@@ -22,6 +22,13 @@ const (
 	defaultDaemonPath  = "/usr/local/bin/sandbox-daemon"
 	defaultSharedDir   = "/shared"
 
+	defaultCodeDaemonPath = "/usr/local/bin/code-daemon"
+	defaultCodeRuntimeDir = "/opt/sandbox/code-runtime"
+	// sandlock counts the memory a process reserves. The code daemon and Node
+	// reserve about 700 MB before a task runs, and the creator of a code
+	// sandbox does not count that.
+	defaultCodeMemoryOverheadMB = 1024
+
 	// maxSocketPathBytes is the longest path a Unix socket address can hold on
 	// Linux, without the terminating zero byte.
 	maxSocketPathBytes = 107
@@ -64,6 +71,20 @@ type Config struct {
 	// Parsed from SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME (default true).
 	RewriteCommandHome bool
 
+	// CodeDaemonPath is the code daemon binary. Code sandboxes must be able
+	// to read it. Parsed from SANDBOX_SANDLOCK_CODE_DAEMON_PATH.
+	CodeDaemonPath string
+	// CodeRuntimeDir holds the runtime registry (runtimes.json) and the
+	// runtimes of code sandboxes. Every code sandbox can read it. Parsed from
+	// SANDBOX_SANDLOCK_CODE_RUNTIME_DIR (default /opt/sandbox/code-runtime).
+	CodeRuntimeDir string
+	// CodeMemoryOverheadMB is added to the memory a code sandbox asks for.
+	// Parsed from SANDBOX_SANDLOCK_CODE_MEMORY_OVERHEAD_MB (default 1024).
+	CodeMemoryOverheadMB int64
+	// CodeCPUPercent is the CPU limit of a code sandbox as a percentage of
+	// one core. The caller sets it.
+	CodeCPUPercent int
+
 	// Network applies to sandboxes with public egress. Parsed from
 	// SANDBOX_SANDLOCK_NET_DENY_PRIVATE, SANDBOX_SANDLOCK_NET_DENY_LOOPBACK
 	// (both default true), SANDBOX_SANDLOCK_NET_DENY_EXEMPT,
@@ -76,16 +97,20 @@ type Config struct {
 // shares with the rest of the runner.
 func LoadConfig(dataDir string, capacityTotal int32) (Config, error) {
 	cfg := Config{
-		DataDir:            dataDir,
-		CapacityTotal:      capacityTotal,
-		DefaultMemoryMB:    defaultMemoryMB,
-		DefaultCPUPercent:  defaultCPUPercent,
-		DefaultPidsMax:     defaultPidsMax,
-		SharedDir:          defaultSharedDir,
-		TemplateDir:        defaultTemplateDir,
-		DaemonPath:         defaultDaemonPath,
-		RewriteCommandHome: true,
-		Network:            sandlockpolicy.DefaultNetworkPolicy(),
+		DataDir:              dataDir,
+		CapacityTotal:        capacityTotal,
+		DefaultMemoryMB:      defaultMemoryMB,
+		DefaultCPUPercent:    defaultCPUPercent,
+		DefaultPidsMax:       defaultPidsMax,
+		SharedDir:            defaultSharedDir,
+		TemplateDir:          defaultTemplateDir,
+		DaemonPath:           defaultDaemonPath,
+		RewriteCommandHome:   true,
+		CodeDaemonPath:       defaultCodeDaemonPath,
+		CodeRuntimeDir:       defaultCodeRuntimeDir,
+		CodeMemoryOverheadMB: defaultCodeMemoryOverheadMB,
+		CodeCPUPercent:       defaultCPUPercent,
+		Network:              sandlockpolicy.DefaultNetworkPolicy(),
 	}
 	if err := envvar.PositiveInt("SANDBOX_RUNNER_DEFAULT_MEMORY_MB", &cfg.DefaultMemoryMB); err != nil {
 		return Config{}, err
@@ -100,6 +125,11 @@ func LoadConfig(dataDir string, capacityTotal int32) (Config, error) {
 	envvar.String("SANDBOX_SANDLOCK_DAEMON_PATH", &cfg.DaemonPath)
 	cfg.ReadablePaths = splitList(envvar.Get("SANDBOX_SANDLOCK_READABLE_PATHS"))
 	envvar.String("SANDBOX_SANDLOCK_SHARED_DIR", &cfg.SharedDir)
+	envvar.String("SANDBOX_SANDLOCK_CODE_DAEMON_PATH", &cfg.CodeDaemonPath)
+	envvar.String("SANDBOX_SANDLOCK_CODE_RUNTIME_DIR", &cfg.CodeRuntimeDir)
+	if err := envvar.NonNegativeInt("SANDBOX_SANDLOCK_CODE_MEMORY_OVERHEAD_MB", &cfg.CodeMemoryOverheadMB); err != nil {
+		return Config{}, err
+	}
 	if err := envvar.Bool("SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME", &cfg.RewriteCommandHome); err != nil {
 		return Config{}, err
 	}
@@ -121,9 +151,11 @@ func LoadConfig(dataDir string, capacityTotal int32) (Config, error) {
 
 func (c Config) validate() error {
 	for name, path := range map[string]string{
-		"data dir":                      c.DataDir,
-		"SANDBOX_SANDLOCK_TEMPLATE_DIR": c.TemplateDir,
-		"SANDBOX_SANDLOCK_DAEMON_PATH":  c.DaemonPath,
+		"data dir":                          c.DataDir,
+		"SANDBOX_SANDLOCK_TEMPLATE_DIR":     c.TemplateDir,
+		"SANDBOX_SANDLOCK_DAEMON_PATH":      c.DaemonPath,
+		"SANDBOX_SANDLOCK_CODE_DAEMON_PATH": c.CodeDaemonPath,
+		"SANDBOX_SANDLOCK_CODE_RUNTIME_DIR": c.CodeRuntimeDir,
 	} {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 			return fmt.Errorf("%s must be an absolute path in its shortest form, got %q", name, path)
@@ -137,9 +169,10 @@ func (c Config) validate() error {
 	}
 	// A grant that contains the data dir opens the database and every
 	// sandbox to every sandbox.
-	for _, path := range append(sandlockpolicy.SystemReadablePaths(), c.readablePaths()...) {
+	granted := append(sandlockpolicy.SystemReadablePaths(), c.readablePaths()...)
+	for _, path := range append(granted, c.CodeRuntimeDir) {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
-			return fmt.Errorf("SANDBOX_SANDLOCK_READABLE_PATHS: %q must be an absolute path in its shortest form, and not /", path)
+			return fmt.Errorf("readable path %q must be an absolute path in its shortest form, and not /", path)
 		}
 		if sandlockpolicy.PathWithin(c.DataDir, path) || sandlockpolicy.PathWithin(path, c.DataDir) {
 			return fmt.Errorf("readable path %q and data dir %q must not contain each other", path, c.DataDir)

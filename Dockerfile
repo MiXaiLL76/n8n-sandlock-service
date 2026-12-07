@@ -1,6 +1,6 @@
-# The image holds the whole service: the sandbox-service binary, the sandbox
-# daemon it starts for each sandbox, the tools sandboxes use (Python, Node)
-# and the template of a sandbox home.
+# The image holds the whole service: the sandbox-service binary, the daemons
+# it starts in the sandboxes, the tools sandboxes use (Python, Node), the
+# template of a sandbox home and the runtime of the code sandboxes.
 #
 # linux/amd64 only: sandlock ships its native library for x86_64.
 
@@ -28,9 +28,11 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 
-# The daemon runs in the sandbox, so it is static and has no sandlock code.
+# The daemons run in the sandboxes, so they are static and have no sandlock
+# code.
 RUN CGO_ENABLED=1 go build -tags sandlock -o /out/sandbox-service ./cmd/sandbox-service \
-    && CGO_ENABLED=0 go build -o /out/sandbox-daemon ./cmd/daemon
+    && CGO_ENABLED=0 go build -o /out/sandbox-daemon ./cmd/daemon \
+    && CGO_ENABLED=0 go build -o /out/code-daemon ./cmd/code-daemon
 
 # =============================================================================
 # Stage 2: Service image
@@ -84,7 +86,16 @@ RUN find / -xdev -perm /6000 -type f -exec chmod ug-s {} +
 
 COPY --from=builder /usr/local/lib/libsandlock_ffi.so /usr/local/lib/libsandlock_ffi.so
 RUN ldconfig
-COPY --from=builder /out/sandbox-service /out/sandbox-daemon /usr/local/bin/
+COPY --from=builder /out/sandbox-service /out/sandbox-daemon /out/code-daemon /usr/local/bin/
+
+# The runtime of the code sandboxes and its packages. Root owns them: every
+# code sandbox runs this code, so no sandbox and not the service can change
+# it.
+COPY code-runtime/ /opt/sandbox/code-runtime/
+RUN cd /opt/sandbox/code-runtime/n8n-js \
+    && npm ci --omit=dev --ignore-scripts --cache /tmp/npm-cache \
+    && rm -rf /tmp/npm-cache /root/.npm \
+    && chmod -R go-w /opt/sandbox/code-runtime
 
 # /opt/sandbox/template is copied into the home of each new sandbox. The data
 # dir holds the database and the sandboxes; mount a volume there.
@@ -121,6 +132,8 @@ WORKDIR /var/lib/sandbox
 ENV SANDBOX_API_LISTEN_ADDR=:8080
 ENV SANDBOX_API_DATA_DIR=/var/lib/sandbox
 ENV SANDBOX_SANDLOCK_TEMPLATE_DIR=/opt/sandbox/template
+ENV SANDBOX_API_CODE_SANDBOXES_ENABLED=true
+ENV SANDBOX_RUNNER_CODE_SANDBOXES_ENABLED=true
 
 EXPOSE 8080
 VOLUME /var/lib/sandbox

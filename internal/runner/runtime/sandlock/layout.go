@@ -17,6 +17,7 @@ const (
 	homeDirName      = "home"
 	runDirName       = "run"
 	tmpDirName       = "tmp"
+	workDirName      = "work"
 	socketFileName   = "daemon.sock"
 	metaFileName     = "meta.json"
 
@@ -54,6 +55,9 @@ func runPath(directory string) string { return filepath.Join(directory, runDirNa
 
 func tmpPath(directory string) string { return filepath.Join(directory, tmpDirName) }
 
+// workPath is where a code sandbox keeps the files of its tasks.
+func workPath(directory string) string { return filepath.Join(directory, workDirName) }
+
 func socketPath(directory string) string {
 	return filepath.Join(runPath(directory), socketFileName)
 }
@@ -64,6 +68,8 @@ func socketPath(directory string) string {
 type meta struct {
 	BlockEgress bool      `json:"block_egress"`
 	CreatedAt   time.Time `json:"created_at"`
+	// Code is set for a code sandbox.
+	Code *codeMeta `json:"code,omitempty"`
 }
 
 func writeMeta(directory string, m meta) error {
@@ -104,9 +110,9 @@ func readMeta(directory string) (meta, error) {
 	return m, nil
 }
 
-// makeSandboxDirectories makes the directory of a new sandbox. It fails if
-// the sandbox directory exists.
-func makeSandboxDirectories(directory string) error {
+// makeSandboxDirectories makes the directory of a new sandbox and the named
+// directories in it. It fails if the sandbox directory exists.
+func makeSandboxDirectories(directory string, names ...string) error {
 	if err := os.MkdirAll(filepath.Dir(directory), 0o700); err != nil {
 		return err
 	}
@@ -116,8 +122,8 @@ func makeSandboxDirectories(directory string) error {
 		}
 		return err
 	}
-	for _, path := range []string{homePath(directory), runPath(directory), tmpPath(directory)} {
-		if err := os.Mkdir(path, 0o700); err != nil {
+	for _, name := range names {
+		if err := os.Mkdir(filepath.Join(directory, name), 0o700); err != nil {
 			return err
 		}
 	}

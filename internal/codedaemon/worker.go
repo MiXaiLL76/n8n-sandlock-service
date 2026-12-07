@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
 )
 
 const (
@@ -60,7 +62,12 @@ func startWorker(cfg Config, startupTimeout time.Duration) (*worker, error) {
 	defer child.Close()
 	cmd := exec.Command(cfg.RuntimeCommand[0], cfg.RuntimeCommand[1:]...) //nolint:gosec // The image's runtime registry sets the command, not the task.
 	cmd.Dir = cfg.WorkDir
+	// The runtime gets these variables only, so it does not get the token
+	// of the daemon.
 	cmd.Env = []string{"PATH=" + envOr("PATH", "/usr/bin:/bin"), "HOME=" + envOr("HOME", "/home/node"), "NODE_ENV=production"}
+	if temporaryDirectory := envvar.Get("TMPDIR"); temporaryDirectory != "" {
+		cmd.Env = append(cmd.Env, "TMPDIR="+temporaryDirectory)
+	}
 	cmd.ExtraFiles = []*os.File{child}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Don't wait indefinitely for inherited log pipes to close after exit.

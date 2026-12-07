@@ -63,6 +63,9 @@ func run(logLevel *slog.LevelVar) error {
 		return err
 	}
 	runtimeConfig.ServicePorts = servicePorts(cfg.ListenAddr, cfg.MetricsListenAddr)
+	if runnerConfig.CodeSandboxesEnabled {
+		runtimeConfig.CodeCPUPercent = runnerConfig.CodeCPUPercent
+	}
 
 	if info, err := os.Stat(cfg.DataDir); err != nil || !info.IsDir() {
 		return errors.New("data dir " + cfg.DataDir + " is not a directory")

@@ -243,8 +243,15 @@ check("DELETE tenant with sandboxes is refused (409)", status == 409, status)
 for path in ("/admin/runners", "/admin/scaler", "/shared-volumes"):
     status, _, _ = call("GET", path)
     check(f"removed route {path} -> 404", status == 404, status)
-status, payload, _ = call("POST", "/code/sandboxes", body={"name": "x", "runtime": "n8n-js", "runtimeVersion": "1", "maxConcurrency": 1, "memoryMb": 512})
-check("code sandboxes are off -> 404", status == 404, (status, payload))
+
+# --- code sandboxes (scripts/code-check.py checks the tasks) ---------------
+status, payload, _ = call("POST", "/code/sandboxes", body={"name": "api-check", "runtime": "n8n-js", "runtimeVersion": "1", "maxConcurrency": 1, "memoryMb": 512})
+code_id = json.loads(payload).get("id", "") if status in (200, 201) else ""
+check("POST /code/sandboxes", status in (200, 201) and code_id != "", (status, payload))
+status, _, _ = call("GET", f"/sandboxes/{code_id}")
+check("a code sandbox is not on the /sandboxes routes -> 404", status == 404, status)
+status, _, _ = call("DELETE", f"/code/sandboxes/{code_id}")
+check("DELETE /code/sandboxes/{id}", status == 204, status)
 
 # --- delete ----------------------------------------------------------------
 for sandbox, key in ((T, tenant_key), (A, ADMIN), (own_id, ADMIN), (V, ADMIN)):

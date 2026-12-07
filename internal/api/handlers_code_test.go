@@ -60,8 +60,12 @@ func TestCreateCodeSandboxIsIdempotentOnName(t *testing.T) {
 		t.Fatalf("stored record = %+v", rec)
 	}
 	sent := fake.createOptions[0]
-	if sent.Egress != runnerruntime.EgressNone || sent.CodeOpts == nil || sent.CodeOpts.MemoryMB != 1024 {
-		t.Fatalf("create options = %+v, want egress none and 1024 MB", sent)
+	if sent.Egress != runnerruntime.EgressNone || sent.CodeOpts == nil {
+		t.Fatalf("create options = %+v, want egress none and code options", sent)
+	}
+	wantCode := runnerruntime.CodeOptions{Runtime: "n8n-js", MemoryMB: 1024, MaxConcurrency: 2}
+	if *sent.CodeOpts != wantCode {
+		t.Fatalf("code options = %+v, want %+v", *sent.CodeOpts, wantCode)
 	}
 
 	rr = postCreateCodeSandbox(t, router, tenant.Key.APIKey, codeCreateBody)
