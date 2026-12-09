@@ -547,7 +547,7 @@ List files in a sandbox directory.
 ]
 ```
 
-**Errors:** `400` invalid id, `403` the sandbox has no access to the path, `404` directory not found, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
+**Errors:** `400` invalid id, or `path` is not a directory when `recursive` is not `true`, `403` the sandbox has no access to the path, `404` directory not found, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
 
 **Example:**
 
@@ -572,7 +572,7 @@ Download a file from a sandbox.
 
 Raw file contents.
 
-**Errors:** `400` invalid id or missing path, `403` the sandbox has no access to the path, `404` file not found, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
+**Errors:** `400` invalid id, missing path or path is a directory, `403` the sandbox has no access to the path, `404` file not found, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
 
 **Example:**
 
@@ -602,7 +602,7 @@ Upload (write) a file to a sandbox.
 
 **Response:** `200 OK`
 
-**Errors:** `400` invalid id or missing path, `403` the sandbox has no access to the path, `409` file exists (when `overwrite=false`), `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
+**Errors:** `400` invalid id, missing path or path is a directory, `403` the sandbox has no access to the path, `409` file exists (when `overwrite=false`), `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
 
 **Example:**
 
@@ -640,7 +640,7 @@ Entries are written in order. The first one that fails stops the request, and th
 {"files": 150, "bytes": 123456}
 ```
 
-**Errors:** `400` invalid id, missing path, unreadable archive or refused entry, `403` the sandbox has no access to the path, `404` sandbox not found, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
+**Errors:** `400` invalid id, missing path, path is not a directory, unreadable archive or refused entry, `403` the sandbox has no access to the path, `404` sandbox not found, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
 
 **Example:**
 
@@ -670,7 +670,7 @@ Append data to a file in a sandbox. Creates the file if it doesn't exist.
 
 **Response:** `200 OK`
 
-**Errors:** `400` invalid id or missing path, `403` the sandbox has no access to the path, `404` path not found, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
+**Errors:** `400` invalid id, missing path or path is a directory, `403` the sandbox has no access to the path, `404` path not found, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
 
 **Example:**
 
@@ -697,7 +697,7 @@ Delete a file or directory from a sandbox.
 
 **Response:** `204 No Content`
 
-**Errors:** `400` invalid id or missing path, `403` the sandbox has no access to the path, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
+**Errors:** `400` invalid id, missing path or a parent in `path` is not a directory, `403` the sandbox has no access to the path, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
 
 **Example:**
 
@@ -735,7 +735,7 @@ Copy a file or directory within a sandbox.
 
 **Response:** `200 OK`
 
-**Errors:** `400` invalid id, missing src/dest, `403` the sandbox has no access to the path, `404` source not found, `409` destination exists, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
+**Errors:** `400` invalid id, missing src/dest, `dest` has a file as a parent or `src` and `dest` are a directory and a file, `403` the sandbox has no access to the path, `404` source not found, `409` destination exists, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
 
 **Example:**
 
@@ -773,7 +773,7 @@ Move (rename) a file or directory within a sandbox.
 
 **Response:** `200 OK`
 
-**Errors:** `400` invalid id, missing src/dest, `403` the sandbox has no access to the path, `404` source not found, `409` destination exists, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
+**Errors:** `400` invalid id, missing src/dest, `dest` has a file as a parent or `src` and `dest` are a directory and a file, `403` the sandbox has no access to the path, `404` source not found, `409` destination exists, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
 
 **Example:**
 
@@ -799,7 +799,7 @@ Create a directory in a sandbox.
 
 **Response:** `201 Created`
 
-**Errors:** `400` invalid id or missing path, `403` the sandbox has no access to the path, `409` directory already exists, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
+**Errors:** `400` invalid id, missing path or a parent in `path` is not a directory, `403` the sandbox has no access to the path, `409` directory already exists, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
 
 **Example:**
 
@@ -835,7 +835,7 @@ Get file or directory metadata.
 
 `exists()` can be derived: a `200` means the file exists, a `404` means it doesn't.
 
-**Errors:** `400` invalid id or missing path, `403` the sandbox has no access to the path, `404` file not found, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
+**Errors:** `400` invalid id, missing path or a parent in `path` is not a directory, `403` the sandbox has no access to the path, `404` file not found, `429` [too many requests in progress](#http-429--too-many-requests-in-progress)
 
 **Example:**
 
