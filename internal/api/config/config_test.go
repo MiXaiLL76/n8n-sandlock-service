@@ -1,0 +1,637 @@
+package config
+
+import (
+	"log/slog"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestLoadAPIParsesDefaults(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+
+	if cfg.ListenAddr != ":8080" {
+		t.Errorf("expected ListenAddr :8080, got %s", cfg.ListenAddr)
+	}
+
+	if cfg.MaxFileBytes != 10*1024*1024 {
+		t.Errorf("expected MaxFileBytes 10MB, got %d", cfg.MaxFileBytes)
+	}
+
+	if cfg.DefaultMaxSandboxes != 50 {
+		t.Errorf("expected DefaultMaxSandboxes 50, got %d", cfg.DefaultMaxSandboxes)
+	}
+
+	if cfg.DataDir != "/var/lib/n8n-sandbox-api" {
+		t.Errorf("expected DataDir /var/lib/n8n-sandbox-api, got %s", cfg.DataDir)
+	}
+
+	if !cfg.SQLiteWAL {
+		t.Error("expected SQLiteWAL true by default")
+	}
+
+	if _, exists := cfg.APIKeys["test-key"]; !exists {
+		t.Error("expected test-key in APIKeys")
+	}
+
+	if cfg.IdleStopAfter != time.Hour {
+		t.Errorf("expected IdleStopAfter 1h, got %s", cfg.IdleStopAfter)
+	}
+
+	if cfg.IdleDeleteAfter != 24*time.Hour {
+		t.Errorf("expected IdleDeleteAfter 24h, got %s", cfg.IdleDeleteAfter)
+	}
+
+	if cfg.IdleDeleteSafetyBuffer != time.Minute {
+		t.Errorf("expected IdleDeleteSafetyBuffer 1m, got %s", cfg.IdleDeleteSafetyBuffer)
+	}
+
+	if cfg.IdleSweepConcurrency != 8 {
+		t.Errorf("expected IdleSweepConcurrency 8, got %d", cfg.IdleSweepConcurrency)
+	}
+
+	if cfg.LogLevel != slog.LevelInfo {
+		t.Errorf("expected LogLevel info, got %v", cfg.LogLevel)
+	}
+
+	if cfg.MetricsListenAddr != "" {
+		t.Errorf("expected empty MetricsListenAddr, got %s", cfg.MetricsListenAddr)
+	}
+
+	if !cfg.MetricsOnMainListener() {
+		t.Error("expected /metrics on the API listener by default")
+	}
+
+	if cfg.ResolvedMetricsListenAddr() != ":8080" {
+		t.Errorf("expected ResolvedMetricsListenAddr :8080, got %s", cfg.ResolvedMetricsListenAddr())
+	}
+}
+
+func TestLoadAPIDefaultMaxSandboxesFromEnv(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+	t.Setenv("SANDBOX_API_DEFAULT_MAX_SANDBOXES", "10")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if cfg.DefaultMaxSandboxes != 10 {
+		t.Fatalf("DefaultMaxSandboxes: want 10, got %d", cfg.DefaultMaxSandboxes)
+	}
+}
+
+func TestLoadAPIMaxTaskInputBytes(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int64 // 0 = rejected
+	}{
+		{"", 64 * 1024 * 1024},
+		{"1024", 1024},
+		{"1073741824", 1 << 30},
+		{"1073741825", 0},
+		{"0", 0},
+		{"-1", 0},
+		{"abc", 0},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Setenv("SANDBOX_API_KEYS", "test-key")
+			t.Setenv("SANDBOX_API_MAX_TASK_INPUT_BYTES", tc.value)
+
+			cfg, err := LoadAPI()
+			if tc.want == 0 {
+				if err == nil {
+					t.Fatalf("expected LoadAPI to reject SANDBOX_API_MAX_TASK_INPUT_BYTES=%q", tc.value)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadAPI() failed: %v", err)
+			}
+			if cfg.MaxTaskInputBytes != tc.want {
+				t.Fatalf("MaxTaskInputBytes: want %d, got %d", tc.want, cfg.MaxTaskInputBytes)
+			}
+		})
+	}
+}
+
+func TestLoadAPIRejectsInvalidDefaultMaxSandboxes(t *testing.T) {
+	for _, v := range []string{"-1", "abc", "2147483648", "1.5"} {
+		t.Run(v, func(t *testing.T) {
+			t.Setenv("SANDBOX_API_KEYS", "test-key")
+			t.Setenv("SANDBOX_API_DEFAULT_MAX_SANDBOXES", v)
+
+			if _, err := LoadAPI(); err == nil {
+				t.Fatalf("expected LoadAPI to reject SANDBOX_API_DEFAULT_MAX_SANDBOXES=%q", v)
+			}
+		})
+	}
+}
+
+func TestLoadAPIParsesLogLevel(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+	t.Setenv("SANDBOX_API_LOG_LEVEL", "debug")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if cfg.LogLevel != slog.LevelDebug {
+		t.Errorf("expected LogLevel debug, got %v", cfg.LogLevel)
+	}
+}
+
+func TestLoadAPIRejectsInvalidLogLevel(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+	t.Setenv("SANDBOX_API_LOG_LEVEL", "trace")
+
+	if _, err := LoadAPI(); err == nil {
+		t.Fatal("expected LoadAPI to reject invalid SANDBOX_API_LOG_LEVEL")
+	}
+}
+
+func TestLoadAPIParsesProvisionerKeys(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "admin-a, admin-b")
+	t.Setenv("SANDBOX_API_PROVISIONER_KEYS", " prov-a,,prov-b ")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if len(cfg.ProvisionerKeys) != 2 {
+		t.Fatalf("expected 2 provisioner keys, got %v", cfg.ProvisionerKeys)
+	}
+	for _, k := range []string{"prov-a", "prov-b"} {
+		if _, ok := cfg.ProvisionerKeys[k]; !ok {
+			t.Errorf("expected %q in ProvisionerKeys", k)
+		}
+	}
+}
+
+func TestLoadAPIProvisionerKeysOptional(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+	t.Setenv("SANDBOX_API_PROVISIONER_KEYS", "")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if len(cfg.ProvisionerKeys) != 0 {
+		t.Fatalf("expected no provisioner keys, got %v", cfg.ProvisionerKeys)
+	}
+}
+
+func TestLoadAPIRejectsProvisionerKeyThatIsAlsoAdmin(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "shared,admin-only")
+	t.Setenv("SANDBOX_API_PROVISIONER_KEYS", "prov-only,shared")
+
+	if _, err := LoadAPI(); err == nil {
+		t.Fatal("expected LoadAPI() to fail when a key is both admin and provisioner")
+	}
+}
+
+func TestLoadAPIRejectsProvisionerKeysWithUnlimitedDefaultQuota(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "admin-key")
+	t.Setenv("SANDBOX_API_PROVISIONER_KEYS", "prov-key")
+	t.Setenv("SANDBOX_API_DEFAULT_MAX_SANDBOXES", "0")
+
+	if _, err := LoadAPI(); err == nil {
+		t.Fatal("expected LoadAPI() to fail when provisioner keys are set and the default quota is unlimited")
+	}
+
+	// Without provisioner keys, unlimited stays allowed.
+	t.Setenv("SANDBOX_API_PROVISIONER_KEYS", "")
+	if _, err := LoadAPI(); err != nil {
+		t.Fatalf("LoadAPI() without provisioner keys: %v", err)
+	}
+}
+
+func TestLoadAPIRequiresAPIKeys(t *testing.T) {
+	os.Unsetenv("SANDBOX_API_KEYS")
+
+	if _, err := LoadAPI(); err == nil {
+		t.Error("expected LoadAPI() to fail without SANDBOX_API_KEYS")
+	}
+}
+
+func TestLoadAPIIdleDeleteAfterZeroDisablesDelete(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+	t.Setenv("SANDBOX_API_IDLE_STOP_AFTER", "1h")
+	t.Setenv("SANDBOX_API_IDLE_DELETE_AFTER", "0")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if cfg.IdleStopAfter != time.Hour {
+		t.Fatalf("IdleStopAfter: want 1h, got %s", cfg.IdleStopAfter)
+	}
+	if cfg.IdleDeleteAfter != 0 {
+		t.Fatalf("IdleDeleteAfter: want 0, got %s", cfg.IdleDeleteAfter)
+	}
+	// Ephemeral sandboxes are still deleted at the idle-stop window, so the
+	// buffer that keeps the request-path fence ahead of that delete must apply.
+	if cfg.IdleDeleteSafetyBuffer != time.Minute {
+		t.Fatalf("IdleDeleteSafetyBuffer: want 1m, got %s", cfg.IdleDeleteSafetyBuffer)
+	}
+}
+
+func TestLoadAPIIdleTTLZeroDisablesDefaults(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+	t.Setenv("SANDBOX_API_IDLE_STOP_AFTER", "0")
+	t.Setenv("SANDBOX_API_IDLE_DELETE_AFTER", "0")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if cfg.IdleStopAfter != 0 {
+		t.Fatalf("IdleStopAfter: want 0, got %s", cfg.IdleStopAfter)
+	}
+	if cfg.IdleDeleteAfter != 0 {
+		t.Fatalf("IdleDeleteAfter: want 0, got %s", cfg.IdleDeleteAfter)
+	}
+	if cfg.IdleDeleteSafetyBuffer != 0 {
+		t.Fatalf("IdleDeleteSafetyBuffer: want 0, got %s", cfg.IdleDeleteSafetyBuffer)
+	}
+}
+
+func TestLoadAPIRejectsNegativeIdleDeleteAfter(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+	t.Setenv("SANDBOX_API_IDLE_DELETE_AFTER", "-1s")
+
+	if _, err := LoadAPI(); err == nil {
+		t.Fatal("expected LoadAPI to reject negative SANDBOX_API_IDLE_DELETE_AFTER")
+	}
+}
+
+// The lock pool follows the configured concurrency plus five connections the
+// sweeper's workers can never take from the request path.
+func TestLoadAPIIdleSweepConcurrencyFromEnv(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+	t.Setenv("SANDBOX_API_IDLE_SWEEP_CONCURRENCY", "16")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if cfg.IdleSweepConcurrency != 16 {
+		t.Fatalf("IdleSweepConcurrency: want 16, got %d", cfg.IdleSweepConcurrency)
+	}
+}
+
+func TestLoadAPIRejectsOutOfRangeIdleSweepConcurrency(t *testing.T) {
+	for _, v := range []string{"0", "-1", "two", "17", "9223372036854775807"} {
+		t.Run(v, func(t *testing.T) {
+			t.Setenv("SANDBOX_API_KEYS", "test-key")
+			t.Setenv("SANDBOX_API_IDLE_SWEEP_CONCURRENCY", v)
+
+			if _, err := LoadAPI(); err == nil {
+				t.Fatalf("expected LoadAPI to reject SANDBOX_API_IDLE_SWEEP_CONCURRENCY=%q", v)
+			}
+		})
+	}
+}
+
+func TestLoadAPIActivityWriteIntervalAndMaxResponseActivity(t *testing.T) {
+	setBase := func(t *testing.T) {
+		t.Helper()
+		t.Setenv("SANDBOX_API_KEYS", "test-key")
+	}
+
+	t.Run("defaults", func(t *testing.T) {
+		setBase(t)
+		cfg, err := LoadAPI()
+		if err != nil {
+			t.Fatalf("LoadAPI() failed: %v", err)
+		}
+		if cfg.ActivityWriteInterval != 5*time.Second {
+			t.Errorf("ActivityWriteInterval = %s, want 5s", cfg.ActivityWriteInterval)
+		}
+		if cfg.MaxResponseActivity != 30*time.Minute {
+			t.Errorf("MaxResponseActivity = %s, want 30m", cfg.MaxResponseActivity)
+		}
+	})
+
+	t.Run("set", func(t *testing.T) {
+		setBase(t)
+		t.Setenv("SANDBOX_API_ACTIVITY_WRITE_INTERVAL", "1m")
+		t.Setenv("SANDBOX_API_MAX_RESPONSE_ACTIVITY", "8h")
+		cfg, err := LoadAPI()
+		if err != nil {
+			t.Fatalf("LoadAPI() failed: %v", err)
+		}
+		if cfg.ActivityWriteInterval != time.Minute {
+			t.Errorf("ActivityWriteInterval = %s, want 1m", cfg.ActivityWriteInterval)
+		}
+		if cfg.MaxResponseActivity != 8*time.Hour {
+			t.Errorf("MaxResponseActivity = %s, want 8h", cfg.MaxResponseActivity)
+		}
+	})
+
+	t.Run("accepts the lowest interval", func(t *testing.T) {
+		setBase(t)
+		t.Setenv("SANDBOX_API_ACTIVITY_WRITE_INTERVAL", "1s")
+		if cfg, err := LoadAPI(); err != nil || cfg.ActivityWriteInterval != time.Second {
+			t.Fatalf("LoadAPI() = %v, %v; want a 1s interval", cfg, err)
+		}
+	})
+
+	for _, v := range []string{"0", "999ms", "61s", "-1s", "soon"} {
+		t.Run("rejects interval "+v, func(t *testing.T) {
+			setBase(t)
+			t.Setenv("SANDBOX_API_ACTIVITY_WRITE_INTERVAL", v)
+			if _, err := LoadAPI(); err == nil {
+				t.Fatalf("expected LoadAPI to reject SANDBOX_API_ACTIVITY_WRITE_INTERVAL=%q", v)
+			}
+		})
+	}
+	for _, v := range []string{"0", "30s", "-1h", "soon"} {
+		t.Run("rejects max response activity "+v, func(t *testing.T) {
+			setBase(t)
+			t.Setenv("SANDBOX_API_MAX_RESPONSE_ACTIVITY", v)
+			if _, err := LoadAPI(); err == nil {
+				t.Fatalf("expected LoadAPI to reject SANDBOX_API_MAX_RESPONSE_ACTIVITY=%q", v)
+			}
+		})
+	}
+}
+
+func TestLoadAPIKeyCacheTTL(t *testing.T) {
+	setBase := func(t *testing.T) {
+		t.Helper()
+		t.Setenv("SANDBOX_API_KEYS", "test-key")
+	}
+
+	t.Run("default", func(t *testing.T) {
+		setBase(t)
+		cfg, err := LoadAPI()
+		if err != nil {
+			t.Fatalf("LoadAPI() failed: %v", err)
+		}
+		if cfg.APIKeyCacheTTL != 15*time.Second {
+			t.Errorf("APIKeyCacheTTL = %s, want 15s", cfg.APIKeyCacheTTL)
+		}
+	})
+
+	t.Run("off", func(t *testing.T) {
+		setBase(t)
+		t.Setenv("SANDBOX_API_KEY_CACHE_TTL", "0")
+		cfg, err := LoadAPI()
+		if err != nil {
+			t.Fatalf("LoadAPI() failed: %v", err)
+		}
+		if cfg.APIKeyCacheTTL != 0 {
+			t.Errorf("APIKeyCacheTTL = %s, want 0", cfg.APIKeyCacheTTL)
+		}
+	})
+
+	for _, v := range []string{"-1s", "61s", "soon"} {
+		t.Run("rejects "+v, func(t *testing.T) {
+			setBase(t)
+			t.Setenv("SANDBOX_API_KEY_CACHE_TTL", v)
+			if _, err := LoadAPI(); err == nil {
+				t.Fatalf("expected LoadAPI to reject SANDBOX_API_KEY_CACHE_TTL=%q", v)
+			}
+		})
+	}
+}
+
+func TestLoadAPIMetricsListenAddrFromEnv(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+	t.Setenv("SANDBOX_API_METRICS_LISTEN_ADDR", ":9100")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if cfg.MetricsListenAddr != ":9100" {
+		t.Fatalf("MetricsListenAddr: want :9100, got %s", cfg.MetricsListenAddr)
+	}
+	if cfg.MetricsOnMainListener() {
+		t.Fatal("expected a dedicated metrics listener for :9100")
+	}
+	if cfg.ResolvedMetricsListenAddr() != ":9100" {
+		t.Fatalf("ResolvedMetricsListenAddr: want :9100, got %s", cfg.ResolvedMetricsListenAddr())
+	}
+}
+
+func TestLoadAPIMetricsListenAddrSamePortStaysOnMainListener(t *testing.T) {
+	// One port is one socket, however the two addresses spell it.
+	cases := []struct{ listen, metrics string }{
+		{":8080", ":8080"},
+		{":8080", "0.0.0.0:8080"},
+		{"0.0.0.0:8080", ":8080"},
+		{"[::]:8080", ":8080"},
+		{"127.0.0.1:8081", "127.0.0.1:8081"},
+		// net.Listen resolves a zero-padded port to the same socket, so
+		// splitting the listener here would just fail to bind.
+		{":8080", ":08080"},
+		{":08080", ":8080"},
+		// Same for a service name on the API address.
+		{":http", ":80"},
+		{"127.0.0.1:http", "127.0.0.1:80"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.listen+"_"+tc.metrics, func(t *testing.T) {
+			t.Setenv("SANDBOX_API_KEYS", "test-key")
+			t.Setenv("SANDBOX_API_LISTEN_ADDR", tc.listen)
+			t.Setenv("SANDBOX_API_METRICS_LISTEN_ADDR", tc.metrics)
+
+			cfg, err := LoadAPI()
+			if err != nil {
+				t.Fatalf("LoadAPI() failed: %v", err)
+			}
+			if !cfg.MetricsOnMainListener() {
+				t.Fatalf("expected /metrics on the API listener for listen=%q metrics=%q", tc.listen, tc.metrics)
+			}
+			if cfg.ResolvedMetricsListenAddr() != tc.listen {
+				t.Fatalf("ResolvedMetricsListenAddr: want %s, got %s", tc.listen, cfg.ResolvedMetricsListenAddr())
+			}
+		})
+	}
+}
+
+func TestLoadAPIMetricsListenAddrFollowsCustomListenAddr(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+	t.Setenv("SANDBOX_API_LISTEN_ADDR", "127.0.0.1:8080")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if !cfg.MetricsOnMainListener() {
+		t.Fatal("expected /metrics on the API listener when only the API addr is set")
+	}
+	if cfg.ResolvedMetricsListenAddr() != "127.0.0.1:8080" {
+		t.Fatalf("ResolvedMetricsListenAddr: want 127.0.0.1:8080, got %s", cfg.ResolvedMetricsListenAddr())
+	}
+}
+
+func TestLoadAPIRejectsMetricsListenAddrHostMismatchOnSamePort(t *testing.T) {
+	cases := []struct{ listen, metrics string }{
+		{"127.0.0.1:8080", "0.0.0.0:8080"},
+		{"0.0.0.0:8080", "127.0.0.1:8080"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.listen+"_"+tc.metrics, func(t *testing.T) {
+			t.Setenv("SANDBOX_API_KEYS", "test-key")
+			t.Setenv("SANDBOX_API_LISTEN_ADDR", tc.listen)
+			t.Setenv("SANDBOX_API_METRICS_LISTEN_ADDR", tc.metrics)
+
+			if _, err := LoadAPI(); err == nil {
+				t.Fatalf("expected LoadAPI to reject listen=%q with metrics=%q", tc.listen, tc.metrics)
+			}
+		})
+	}
+}
+
+func TestLoadAPIRejectsInvalidMetricsListenAddr(t *testing.T) {
+	for _, v := range []string{"9100", ":0", ":99999", "localhost", ":abc"} {
+		t.Run(v, func(t *testing.T) {
+			t.Setenv("SANDBOX_API_KEYS", "test-key")
+			t.Setenv("SANDBOX_API_METRICS_LISTEN_ADDR", v)
+
+			if _, err := LoadAPI(); err == nil {
+				t.Fatalf("expected LoadAPI to reject SANDBOX_API_METRICS_LISTEN_ADDR=%q", v)
+			}
+		})
+	}
+}
+
+func TestLoadAPIMetricsListenAddrLoadsWhenMetricsDisabled(t *testing.T) {
+	// The chart derives METRICS_ENABLED from the ServiceMonitor values and the
+	// addr from api.config, so the combination must load and only warn.
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+	t.Setenv("SANDBOX_API_METRICS_LISTEN_ADDR", ":9100")
+	t.Setenv("SANDBOX_API_METRICS_ENABLED", "false")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if cfg.MetricsEnabled {
+		t.Fatal("expected MetricsEnabled false")
+	}
+	if cfg.MetricsListenAddr != ":9100" {
+		t.Fatalf("MetricsListenAddr: want :9100, got %s", cfg.MetricsListenAddr)
+	}
+}
+
+func TestLoadAPISQLiteWALFromEnv(t *testing.T) {
+	setRequiredAPIEnv(t)
+	t.Setenv("SANDBOX_API_SQLITE_WAL", "false")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if cfg.SQLiteWAL {
+		t.Fatal("expected SQLiteWAL false")
+	}
+}
+
+func TestLoadAPIRejectsInvalidSQLiteWAL(t *testing.T) {
+	setRequiredAPIEnv(t)
+	t.Setenv("SANDBOX_API_SQLITE_WAL", "maybe")
+
+	if _, err := LoadAPI(); err == nil {
+		t.Fatal("expected error for invalid SANDBOX_API_SQLITE_WAL")
+	}
+}
+
+func TestLoadAPICodeSandboxesEnabled(t *testing.T) {
+	setRequiredAPIEnv(t)
+	t.Setenv("SANDBOX_API_CODE_SANDBOXES_ENABLED", "")
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if cfg.CodeSandboxesEnabled {
+		t.Fatal("expected CodeSandboxesEnabled false by default")
+	}
+
+	t.Setenv("SANDBOX_API_CODE_SANDBOXES_ENABLED", "true")
+	cfg, err = LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if !cfg.CodeSandboxesEnabled {
+		t.Fatal("expected CodeSandboxesEnabled true")
+	}
+
+	t.Setenv("SANDBOX_API_CODE_SANDBOXES_ENABLED", "maybe")
+	if _, err := LoadAPI(); err == nil {
+		t.Fatal("expected error for invalid SANDBOX_API_CODE_SANDBOXES_ENABLED")
+	}
+}
+
+func setRequiredAPIEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("SANDBOX_API_KEYS", "test-key")
+}
+
+func TestLoadAPIRequestLimitDefault(t *testing.T) {
+	setRequiredAPIEnv(t)
+
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() failed: %v", err)
+	}
+	if cfg.MaxInflightPerTenant != 512 {
+		t.Errorf("MaxInflightPerTenant = %d, want 512", cfg.MaxInflightPerTenant)
+	}
+}
+
+func TestLoadAPIRequestLimitParsesAndAllowsZero(t *testing.T) {
+	for value, want := range map[string]int{"0": 0, "7": 7} {
+		t.Run(value, func(t *testing.T) {
+			setRequiredAPIEnv(t)
+			t.Setenv("SANDBOX_API_MAX_INFLIGHT_PER_TENANT", value)
+
+			cfg, err := LoadAPI()
+			if err != nil {
+				t.Fatalf("LoadAPI() failed: %v", err)
+			}
+			if cfg.MaxInflightPerTenant != want {
+				t.Errorf("MaxInflightPerTenant = %d, want %d", cfg.MaxInflightPerTenant, want)
+			}
+		})
+	}
+}
+
+func TestLoadAPIRejectsInvalidRequestLimit(t *testing.T) {
+	for _, value := range []string{"-1", "lots", "2147483648"} {
+		t.Run(value, func(t *testing.T) {
+			setRequiredAPIEnv(t)
+			t.Setenv("SANDBOX_API_MAX_INFLIGHT_PER_TENANT", value)
+			if _, err := LoadAPI(); err == nil {
+				t.Fatalf("expected LoadAPI() to reject SANDBOX_API_MAX_INFLIGHT_PER_TENANT=%s", value)
+			}
+		})
+	}
+}
+
+func TestLoadAPINeedsOnlyAPIKeys(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "key")
+	cfg, err := LoadAPI()
+	if err != nil {
+		t.Fatalf("LoadAPI() = %v", err)
+	}
+	if _, ok := cfg.APIKeys["key"]; !ok {
+		t.Errorf("APIKeys = %v", cfg.APIKeys)
+	}
+}
+
+func TestLoadAPINamesTheMissingAPIKeys(t *testing.T) {
+	t.Setenv("SANDBOX_API_KEYS", "")
+	if _, err := LoadAPI(); err == nil || !strings.Contains(err.Error(), "SANDBOX_API_KEYS") {
+		t.Fatalf("LoadAPI() = %v, want an error that names SANDBOX_API_KEYS", err)
+	}
+}

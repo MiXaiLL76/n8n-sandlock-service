@@ -1,0 +1,58 @@
+# The whole sandbox service is one container. It needs a Linux host with
+# Landlock ABI 6 (kernel 6.12 or newer) and no privileges.
+services:
+  sandbox-service:
+    build:
+      context: .
+      # The build downloads sandlock, Node and packages. Behind a proxy it
+      # needs the proxy of the host.
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-${http_proxy:-}}
+        HTTPS_PROXY: ${HTTPS_PROXY:-${https_proxy:-}}
+        NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1}
+        # @n8n/workflow-sdk version of the n8n instance. The image preinstalls
+        # it, so the first npm install inside a sandbox needs no network.
+        N8N_WORKFLOW_SDK_VERSION: ${N8N_WORKFLOW_SDK_VERSION:-}
+    image: n8n-sandlock-service:latest
+    platform: linux/amd64
+    # SANDBOX_PORT is the port on the host.
+    ports:
+      - "${SANDBOX_PORT:-8080}:8080"
+    # More settings of the service (docs/sandlock.md) go into the file .env.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      SANDBOX_API_KEYS: ${SANDBOX_API_KEYS:?set SANDBOX_API_KEYS to an API key}
+      SANDBOX_API_ENABLE_CORS: ${SANDBOX_API_ENABLE_CORS:-false}
+    volumes:
+      - sandbox-data:/var/lib/sandbox
+      # Every sandbox can read /shared. Put the files for all sandboxes here.
+      - ${SANDBOX_SHARED_DIR:-./shared}:/shared:ro
+    # Sandboxes are confined with Landlock and seccomp, which need no
+    # capability.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      # sandlock cannot start a sandbox under the default seccomp profile of
+      # Docker. Each sandbox gets the seccomp filter of sandlock instead; the
+      # service has no capability and no root.
+      - seccomp=unconfined
+    # sandlock limits each sandbox by itself. These limits cap all sandboxes
+    # and the service together.
+    mem_limit: ${SANDBOX_MEMORY_LIMIT:-8g}
+    pids_limit: ${SANDBOX_PIDS_LIMIT:-4096}
+    # The service drains requests (up to 30s) and then stops the sandboxes (up
+    # to 30s). The compose default of 10s cuts that short.
+    stop_grace_period: 70s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  sandbox-data:

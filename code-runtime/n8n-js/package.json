@@ -1,0 +1,14 @@
+{
+  "name": "n8n-js-code-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Runtime of the n8n-js code sandboxes",
+  "main": "runtime.cjs",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "n8n-workflow": "3.4.3"
+  },
+  "license": "SEE LICENSE IN ../../LICENSE.md"
+}

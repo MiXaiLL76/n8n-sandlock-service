@@ -1,0 +1,12 @@
+.claude/settings.local.json
+.local
+bin/
+dist/
+node_modules
+*.tsbuildinfo
+.gomodcache/
+scripts/smoke-sandbox.*.env
+!scripts/smoke-sandbox.env.example
+sandlock.zip
+shared/
+.env
