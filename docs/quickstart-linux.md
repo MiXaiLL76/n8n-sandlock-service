@@ -11,6 +11,12 @@ Run the whole service as one container on a Linux host.
   uname -r
   ```
 
+  In an LXC container that file can be absent. Then ask the kernel for the Landlock ABI version, which must be 6 or more:
+
+  ```bash
+  python3 -c "import ctypes; print(ctypes.CDLL(None).syscall(444, None, 0, 1))"
+  ```
+
 - Docker 24 or newer with Compose.
 
 The service needs no privileged container, no extra container runtime and no access to the Docker socket.
@@ -25,7 +31,7 @@ docker compose up -d --build
 curl http://localhost:8080/healthz
 ```
 
-The first build downloads the sandlock library, Node and the packages of the sandbox home, and takes some minutes.
+The first build downloads the sandlock library, Node and the packages of the sandbox home, and takes some minutes. Behind a proxy, the build uses `HTTP_PROXY` and `HTTPS_PROXY` (or `http_proxy` and `https_proxy`) of the shell. Sandboxes do not get them ([sandlock.md](sandlock.md#network)).
 
 The service is on port 8080 of the host. Set `SANDBOX_PORT` for another port.
 

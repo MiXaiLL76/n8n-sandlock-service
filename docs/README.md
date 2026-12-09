@@ -17,5 +17,6 @@
 ## Development
 
 - [AGENTS.md](../AGENTS.md) — checks to run after a change, conventions
+- [Development](development.md) — the sandlock library, tests with real sandboxes, the service with no Docker
 - [End-to-end tests](../e2e/README.md)
 - [Playground](../playground/README.md) — browser UI to try the API

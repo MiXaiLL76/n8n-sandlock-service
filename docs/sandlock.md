@@ -142,7 +142,7 @@ Behind a proxy on a private address, add the address of the proxy to `SANDBOX_SA
 
 | Limit | Variable | Default | Notes |
 | --- | --- | --- | --- |
-| Memory | `SANDBOX_RUNNER_DEFAULT_MEMORY_MB` | 2048 | For the whole sandbox. Counts the anonymous memory that processes reserve, not what they use. Node does not start with 512. |
+| Memory | `SANDBOX_RUNNER_DEFAULT_MEMORY_MB` | 2048 | For the whole sandbox. Counts the anonymous memory that processes reserve, not what they use. Node does not start with 512, and `npx tsx` needs about 3072. |
 | Processes | `SANDBOX_RUNNER_DEFAULT_PIDS_MAX` | 256 | Processes at one time. Threads do not count. |
 | CPU | `SANDBOX_RUNNER_DEFAULT_CPU_PERCENT` | 100 | Up to 100: a throttle, as a percentage of one core. Above 100: the sandbox is pinned to that many cores, which all sandboxes share. |
 | Sandboxes | `SANDBOX_RUNNER_CAPACITY_TOTAL` | 1000 | Running and stopped. |
@@ -187,6 +187,8 @@ The data dir must be short enough for a Unix socket path: `<data>/sandboxes/<id>
 | Code sandboxes with the `n8n-python` runtime | `502`. See [Code sandboxes](#code-sandboxes). |
 | Disk quota | None. |
 | Root in the sandbox | None, as upstream. |
+| The host name of the container | It does not resolve in a sandbox (`hostname -i` fails). |
+| `ps` | Not in the image, as upstream. |
 
 ## What the confinement does not cover
 

@@ -1,7 +1,5 @@
 .context
 .git
-.github
-.tls
 bin
 dist
 docs
@@ -12,6 +10,3 @@ code-runtime/**/*.test.cjs
 playground
 sdk
 sandlock.zip
-feat_sandlock.md
-feat_sandlock_testing.md
-feat_sandlock_cleanup.md

@@ -33,6 +33,22 @@ The answer has `key.api_key`. It is shown one time.
 | Memory | The default limit is 2048 MB of reserved memory for each sandbox. |
 | Network | Private addresses and loopback are denied. Behind a proxy on a private address, set `SANDBOX_SANDLOCK_NET_DENY_EXEMPT=<proxy address>` in `.env`. The service gives commands no proxy variables: the client sends them in `env`. |
 
+## n8n with no way to the npm registry
+
+On the first use of a sandbox, n8n writes its own `package.json` into `workspace` and runs `npm install`. That install needs the registry, unless the image already holds the `@n8n/workflow-sdk` version that n8n asks for. Set that version in `.env` and build the image again:
+
+```bash
+N8N_WORKFLOW_SDK_VERSION=1.5.2    # the version for n8n 3.5.5
+```
+
+`npm install` in a sandbox then answers `up to date` and uses no network. The version changes with n8n: build the image again after an n8n update.
+
+## What sandbox code must know
+
+- Commands run through `/bin/sh`, which is `dash` in the image, not `bash`.
+- `npx tsx` needs more than the default memory limit and is killed (exit code 137). `node file.ts` and `npx tsc --noEmit` work. For `tsx`, set `SANDBOX_RUNNER_DEFAULT_MEMORY_MB=3072` or more.
+- A workflow node of n8n runs in n8n and reaches what n8n reaches. Code in a sandbox reaches only what the [network rules](sandlock.md#network) allow.
+
 ## See what n8n calls
 
 Each request is one log line with `"msg":"request"` and a `status`. An exec, file or task request has a second `request` line with no `status` ([observability.md](observability.md#events)):

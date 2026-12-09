@@ -25,10 +25,10 @@ import {
 
 // The service and all sandboxes are one user in one container. Landlock and
 // the seccomp supervisor of sandlock are what keep a sandbox in its own
-// directory and away from the other processes. These tests are tables 6 and 7
-// of feat_sandlock_testing.md; the row is in the name of each test. The
-// network rows (6.9 to 6.13) are in network-isolation.spec.ts, and the rows
-// that need a stop or a restart of the service (7.4 to 7.6) are in
+// directory and away from the other processes. The number in the name of each
+// test is the id of the check. The network checks (6.9 to 6.13) are in
+// network-isolation.spec.ts, and the checks that need a stop or a restart of
+// the service (7.4 to 7.6) are in
 // sandbox-stop-wake.spec.ts and service-restart.spec.ts.
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -17,8 +17,7 @@ import {
 
 // All sandboxes share the network of the container of the service. sandlock
 // allows or refuses each connection: a refused one fails at once, it does not
-// time out. These tests cover the network rows of table 6 of
-// feat_sandlock_testing.md (6.9 to 6.13).
+// time out. These tests are the network checks 6.9 to 6.13.
 
 // --noproxy: the test is about a direct connection, whatever the environment
 // of the command holds.

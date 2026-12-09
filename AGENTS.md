@@ -57,7 +57,7 @@ starts no sandbox.
 
 After modifying `internal/sandlock/` or `internal/runner/runtime/sandlock/`,
 also run the tests with the tag, on a Linux host with Landlock ABI 6 and the
-library installed (see `Dockerfile`):
+library installed (see `docs/development.md`):
 
 ```sh
 make test-sandlock

@@ -20,8 +20,7 @@ import {
 } from './helpers';
 
 // No sandbox process outlives the service. After a start, every sandbox on
-// disk is stopped and the next request starts it. Rows 7.5 and 7.6 of
-// feat_sandlock_testing.md.
+// disk is stopped and the next request starts it. Checks 7.5 and 7.6.
 
 const uniqueSleep = () => `sleep 86400.${Math.floor(Math.random() * 1_000_000)}`;
 

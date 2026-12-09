@@ -32,7 +32,7 @@ The `.env` file of the repository is not used.
 
 ## Specs
 
-- `isolation.spec.ts` and `network-isolation.spec.ts` are tables 6 and 7 of [feat_sandlock_testing.md](../feat_sandlock_testing.md). The number of the row is in the name of the test.
+- `isolation.spec.ts` and `network-isolation.spec.ts` check what [docs/sandlock.md](../docs/sandlock.md) says about files, processes and the network of a sandbox. The number in the name of a test is the id of the check.
 - `service-restart.spec.ts` restarts and kills the service.
 - Tests that look into the container (`docker compose exec`, `docker inspect`) are skipped when `e2e/run.sh` did not start the service.
 - `code-sandbox.spec.ts` runs tasks in the n8n task format in code sandboxes.
