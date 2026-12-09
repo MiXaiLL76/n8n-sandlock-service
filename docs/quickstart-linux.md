@@ -70,7 +70,7 @@ The service listens on plain HTTP. Put a reverse proxy with TLS in front of it w
 | `make up` | Builds the image and starts the service with Compose. The API key is `test` unless `SANDBOX_API_KEYS` is set. |
 | `make smoke` | Runs a smoke test of the API against that service. |
 | `make down` | Stops and removes the service. The data volume stays. |
-| `make playground` | Starts the [playground](../playground/README.md) at `http://localhost:5173`. |
+| `make playground` | Starts the [playground](https://github.com/MiXaiLL76/n8n-sandlock-service/blob/main/playground/README.md) at `http://localhost:5173`. |
 
 ## Next steps
 

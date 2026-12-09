@@ -1,0 +1,21 @@
+[project]
+site_name = "n8n-sandlock-service"
+site_url = "https://mixaill76.github.io/n8n-sandlock-service/"
+repo_url = "https://github.com/MiXaiLL76/n8n-sandlock-service"
+repo_name = "MiXaiLL76/n8n-sandlock-service"
+docs_dir = "docs"
+
+nav = [
+  { "Home" = "README.md" },
+  { "Quickstart: Linux" = "quickstart-linux.md" },
+  { "Connect n8n" = "connect-n8n.md" },
+  { "Sandlock runtime" = "sandlock.md" },
+  { "Configuration" = "configuration.md" },
+  { "REST API" = "API.md" },
+  { "Limits" = "limits.md" },
+  { "Observability" = "observability.md" },
+  { "Development" = "development.md" },
+]
+
+[project.theme]
+features = ["content.code.copy", "navigation.top"]

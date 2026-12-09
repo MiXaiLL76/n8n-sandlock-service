@@ -10,3 +10,5 @@ code-runtime/**/*.test.cjs
 playground
 sdk
 sandlock.zip
+site
+.cache

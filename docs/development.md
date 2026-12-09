@@ -1,6 +1,6 @@
 # Development
 
-[AGENTS.md](../AGENTS.md) lists the checks to run after a change. This page tells how to get the sandlock library for `make test-sandlock` and how to run the service with no Docker.
+[AGENTS.md](https://github.com/MiXaiLL76/n8n-sandlock-service/blob/main/AGENTS.md) lists the checks to run after a change. This page tells how to get the sandlock library for `make test-sandlock` and how to run the service with no Docker.
 
 The service builds and runs on Linux only (x86_64, Landlock ABI 6). On other systems `make vet` and `make lint` still work.
 
@@ -97,4 +97,19 @@ The log shows `sandlock runtime ready` and then `api listening`. If the service 
 | Client API, route by route | `python3 scripts/api-check.py http://localhost:8080 <admin key>` |
 | Code sandboxes, with tasks in the n8n format | `python3 scripts/code-check.py http://localhost:8080 <admin key>` |
 | Smoke test of the service of `make up` | `make smoke` |
-| End-to-end tests | [e2e/README.md](../e2e/README.md) |
+| End-to-end tests | [e2e/README.md](https://github.com/MiXaiLL76/n8n-sandlock-service/blob/main/e2e/README.md) |
+
+## CI/CD
+
+GitHub Actions runs the Go, SDK and code runtime checks on pull requests, pushes
+to `main` and version tags. It builds and scans the Linux amd64 service image
+and publishes it to `ghcr.io/mixaill76/n8n-sandlock-service` after a successful
+scan on `main` and on version tags. Builds from `main` carry the `latest` tag.
+
+Documentation changes build the site from `docs/` with Zensical. To enable
+deployment from `main`, set **Settings → Pages → Source** to **GitHub Actions**.
+To build the site locally, run `python -m pip install -r requirements-docs.txt`
+and `zensical build --clean` from the repository root.
+
+Install the local Git hooks with `python -m pip install pre-commit==4.6.2`
+and `pre-commit install`. CI runs the same hooks across all tracked files.

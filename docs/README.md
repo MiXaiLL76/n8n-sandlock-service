@@ -12,11 +12,11 @@
 - [REST API](API.md) — endpoints, API keys and tenants, errors
 - [Limits](limits.md) — the limits that clients and operators reach
 - [Observability](observability.md) — log events, trace ids and metrics
-- [TypeScript SDK](../sdk/README.md) — client library
+- [TypeScript SDK](https://github.com/MiXaiLL76/n8n-sandlock-service/blob/main/sdk/README.md) — client library
 
 ## Development
 
-- [AGENTS.md](../AGENTS.md) — checks to run after a change, conventions
+- [AGENTS.md](https://github.com/MiXaiLL76/n8n-sandlock-service/blob/main/AGENTS.md) — checks to run after a change, conventions
 - [Development](development.md) — the sandlock library, tests with real sandboxes, the service with no Docker
-- [End-to-end tests](../e2e/README.md)
-- [Playground](../playground/README.md) — browser UI to try the API
+- [End-to-end tests](https://github.com/MiXaiLL76/n8n-sandlock-service/blob/main/e2e/README.md)
+- [Playground](https://github.com/MiXaiLL76/n8n-sandlock-service/blob/main/playground/README.md) — browser UI to try the API

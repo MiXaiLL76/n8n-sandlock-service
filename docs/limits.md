@@ -95,4 +95,4 @@ The database is one SQLite file with one connection, so a request waits while an
 
 `429` and `503` `no_capacity` have `Retry-After: 1`. The other `503`s have none, except a `POST /code/sandboxes` whose name changed during the create.
 
-The [SDK](../sdk/README.md) does not read `Retry-After`. It retries a `429`. It retries a `503` and a network error only for idempotent requests. It retries a create on `503` `no_capacity`. It retries up to 3 times, after 200 ms, then two times longer each time up to 10 s, with jitter. It resumes a broken exec stream up to 10 times for each command, 250 ms apart.
+The [SDK](https://github.com/MiXaiLL76/n8n-sandlock-service/blob/main/sdk/README.md) does not read `Retry-After`. It retries a `429`. It retries a `503` and a network error only for idempotent requests. It retries a create on `503` `no_capacity`. It retries up to 3 times, after 200 ms, then two times longer each time up to 10 s, with jitter. It resumes a broken exec stream up to 10 times for each command, 250 ms apart.
