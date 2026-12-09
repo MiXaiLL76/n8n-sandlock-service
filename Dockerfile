@@ -54,7 +54,9 @@ ARG NODE_X64_SHA256=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0
 # tar uses --no-same-owner because the Node tarball keeps the uid of its build
 # machine. For x64 26.14.0 that is 1000, the service user, which would make
 # /usr/local writable for every sandbox.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Use the newest tar 7 patch. npm still needs the tar 7 stream API.
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
     python3 \
     python3-venv \
     python3-dev \
@@ -70,9 +72,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && echo "${NODE_X64_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \
     && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
     && rm /tmp/node.tar.xz \
-    && npm install -g npm@11.21.3 \
+    && npm install -g npm@11.21.3 --cache /tmp/npm-cache \
+    && npm install --prefix /tmp/npm-tar --ignore-scripts --cache /tmp/npm-cache tar@7.5.24 \
+    && npm_modules="$(npm root -g)/npm/node_modules" \
+    && rm -rf "${npm_modules}/tar" \
+    && mv /tmp/npm-tar/node_modules/tar "${npm_modules}/tar" \
+    && mv /tmp/npm-tar/node_modules "${npm_modules}/tar/node_modules" \
     && node -v && npm -v \
-    && npm install -g typescript@7.0.2 \
+    && npm install -g typescript@7.1.1-rc --cache /tmp/npm-cache \
+    && tsc --version \
+    && rm -rf /tmp/npm-tar /tmp/npm-cache \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
@@ -118,6 +127,7 @@ COPY --chown=1000:1000 sandbox-venv/requirements.txt /tmp/pip-requirements.txt
 RUN python3 -m venv venv \
     && venv/bin/pip install --no-cache-dir --quiet --require-hashes --only-binary :all: \
          -r /tmp/pip-requirements.txt \
+    && venv/bin/python -c 'from pathlib import Path; import pip; assert not list(Path(pip.__file__).parent.rglob("package_index.py"))' \
     && rm /tmp/pip-requirements.txt \
     && mkdir -p .npm-global/bin
 

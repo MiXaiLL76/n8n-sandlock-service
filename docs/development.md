@@ -106,6 +106,12 @@ to `main` and version tags. It builds and scans the Linux amd64 service image
 and publishes it to `ghcr.io/mixaill76/n8n-sandlock-service` after a successful
 scan on `main` and on version tags. Builds from `main` carry the `latest` tag.
 
+The image uses TypeScript 7.1.1 RC for its updated Go toolchain and patches
+npm's bundled tar to 7.5.24. npm still needs the tar 7 stream API. Trivy
+excludes CVE-2025-47273 for the setuptools
+version listed in pip's vendor manifest. The build checks that pip's wheel
+omits the affected `package_index.py` module.
+
 Documentation changes build the site from `docs/` with Zensical. To enable
 deployment from `main`, set **Settings → Pages → Source** to **GitHub Actions**.
 To build the site locally, run `python -m pip install -r requirements-docs.txt`
