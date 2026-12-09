@@ -1,0 +1,5 @@
+{
+  "n8n-js": {
+    "command": ["/usr/local/bin/node", "/opt/sandbox/code-runtime/n8n-js/runtime.cjs"]
+  }
+}

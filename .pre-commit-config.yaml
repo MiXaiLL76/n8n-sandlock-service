@@ -1,0 +1,18 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+        exclude: ^LICENSE\.md$
+      - id: trailing-whitespace
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+        exclude: ^e2e/compose\.e2e\.yaml$
+      - id: check-yaml
+        name: Check Compose YAML syntax
+        args: [--unsafe]
+        files: ^e2e/compose\.e2e\.yaml$
+      - id: check-toml
+      - id: check-executables-have-shebangs
+      - id: check-case-conflict
+      - id: detect-private-key
