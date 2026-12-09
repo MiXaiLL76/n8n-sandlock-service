@@ -1,5 +1,0 @@
-vulnerabilities:
-  - id: CVE-2025-47273
-    purls:
-      - pkg:pypi/setuptools@70.3.0
-    statement: pip vendors pkg_resources only. Its wheel omits the affected setuptools.package_index module.

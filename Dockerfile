@@ -127,7 +127,6 @@ COPY --chown=1000:1000 sandbox-venv/requirements.txt /tmp/pip-requirements.txt
 RUN python3 -m venv venv \
     && venv/bin/pip install --no-cache-dir --quiet --require-hashes --only-binary :all: \
          -r /tmp/pip-requirements.txt \
-    && venv/bin/python -c 'from pathlib import Path; import pip; assert not list(Path(pip.__file__).parent.rglob("package_index.py"))' \
     && rm /tmp/pip-requirements.txt \
     && mkdir -p .npm-global/bin
 
