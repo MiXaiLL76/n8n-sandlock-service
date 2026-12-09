@@ -125,7 +125,18 @@ RUN mkdir -p workspace/src workspace/chunks workspace/node-types
 # sandbox-workspace/.npmrc only governs how the lock file is resolved; drop it
 # so it does not apply to npm installs run inside the sandbox.
 COPY --chown=1000:1000 sandbox-workspace/ workspace/
-RUN cd workspace && npm ci --ignore-scripts --cache /tmp/npm-cache && rm -rf .npmrc /tmp/npm-cache
+# An isolated deployment has no registry for a sandbox, and the n8n client runs
+# npm install on the first use. Preinstall the @n8n/workflow-sdk version of the
+# n8n instance, so that install changes nothing.
+ARG N8N_WORKFLOW_SDK_VERSION=
+RUN cd workspace \
+    && if [ -n "${N8N_WORKFLOW_SDK_VERSION}" ]; then \
+         npm install --save-exact --ignore-scripts --no-audit --no-fund \
+           "@n8n/workflow-sdk@${N8N_WORKFLOW_SDK_VERSION}" --cache /tmp/npm-cache; \
+       else \
+         npm ci --ignore-scripts --cache /tmp/npm-cache; \
+       fi \
+    && rm -rf .npmrc /tmp/npm-cache
 
 WORKDIR /var/lib/sandbox
 

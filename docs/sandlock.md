@@ -84,7 +84,7 @@ The mapping is for compatibility. It is not a security boundary: Landlock keeps 
 
 ### The home template
 
-The image holds the template at `/opt/sandbox/template`: a Python virtual environment, and `workspace` with the packages of `sandbox-workspace/`. On create the runtime copies it with `cp -a --reflink=auto`, replaces the template path in the scripts of the virtual environment, and writes `.npmrc`.
+The image holds the template at `/opt/sandbox/template`: a Python virtual environment, and `workspace` with the packages of `sandbox-workspace/`. Build with `N8N_WORKFLOW_SDK_VERSION=<version>` to pin `@n8n/workflow-sdk` to the version of the n8n instance; its first `npm install` in a sandbox then needs no network. On create the runtime copies it with `cp -a --reflink=auto`, replaces the template path in the scripts of the virtual environment, and writes `.npmrc`.
 
 ## Code sandboxes
 
