@@ -15,6 +15,7 @@ nav = [
   { "Limits" = "limits.md" },
   { "Observability" = "observability.md" },
   { "Development" = "development.md" },
+  { "Upstream" = "upstream.md" },
 ]
 
 [project.theme]

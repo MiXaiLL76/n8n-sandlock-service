@@ -18,5 +18,6 @@
 
 - [AGENTS.md](https://github.com/MiXaiLL76/n8n-sandlock-service/blob/main/AGENTS.md) — checks to run after a change, conventions
 - [Development](development.md) — the sandlock library, tests with real sandboxes, the service with no Docker
+- [Upstream](upstream.md) — the upstream commit that the fork holds, how to take a new upstream release
 - [End-to-end tests](https://github.com/MiXaiLL76/n8n-sandlock-service/blob/main/e2e/README.md)
 - [Playground](https://github.com/MiXaiLL76/n8n-sandlock-service/blob/main/playground/README.md) — browser UI to try the API

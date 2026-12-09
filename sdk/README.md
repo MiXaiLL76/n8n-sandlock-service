@@ -69,6 +69,8 @@ await client.deleteSandbox(sandbox.id);
 
 The service has no volumes. `createSandbox` still accepts the `volumes` option of the upstream service. A volume with `optional: true` comes back in `volumes` of the record with `attached: false` and `reason: 'not_found'`. A volume that is not optional fails the create with a `SandboxServiceError` with `status` `400`.
 
+The client also has the shared volume methods of the upstream service (`publishSharedVolume`, `getSharedVolume`, `listSharedVolumes`, `deleteSharedVolume`). This service has no `/shared-volumes` routes and answers `404` to them.
+
 ### Request timeout (`requestTimeoutMs` option)
 
 Each attempt of a request fails with a `RequestTimeoutError` when its response is not complete after `requestTimeoutMs`. The default is 5 minutes, which is longer than the 4 minutes the service waits for a sandbox create. Set `0` for no limit. The value must be an integer from `0` to `2147483647`.
@@ -81,7 +83,7 @@ A `RequestTimeoutError` is a `SandboxServiceError` with `status` `0`, so it is r
 
 The timeout covers the transfer of the body, so it also applies to file reads and writes. Set a higher value or `0` on a client that makes slow transfers.
 
-The timeout does not apply to `exec`, `resumeExecution` and `runCodeTask`, because their responses are streams. For `exec` and `runCodeTask`, use their abort signal. It also does not apply to `writeFiles`, because the time of its upload depends on its size.
+The timeout does not apply to `exec`, `resumeExecution` and `runCodeTask`, because their responses are streams. For `exec` and `runCodeTask`, use their abort signal. It also does not apply to `writeFiles` and to the upload of `publishSharedVolume`, because the time of an upload depends on its size.
 
 ### Code sandboxes
 
