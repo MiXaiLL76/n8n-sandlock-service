@@ -88,6 +88,20 @@ func (req *createCodeSandboxRequest) validate() error {
 	return nil
 }
 
+// checkMaximums refuses a limit of req above the largest one cfg allows for a
+// new sandbox.
+func (req *createCodeSandboxRequest) checkMaximums(cfg *config.APIConfig) error {
+	switch {
+	case req.MaxConcurrency > cfg.CodeMaxConcurrency:
+		return fmt.Errorf("invalid maxConcurrency: must be at most %d", cfg.CodeMaxConcurrency)
+	case req.MemoryMb > cfg.CodeMaxMemoryMB:
+		return fmt.Errorf("invalid memoryMb: must be at most %d", cfg.CodeMaxMemoryMB)
+	case req.IdleTimeoutMs > cfg.CodeMaxIdleTimeout.Milliseconds():
+		return fmt.Errorf("invalid idleTimeoutMs: must be at most %d", cfg.CodeMaxIdleTimeout.Milliseconds())
+	}
+	return nil
+}
+
 // codeSandboxSettings are the request fields a code sandbox is created with,
 // all but the name. Creates of one name get the current sandbox only when
 // these are equal.
@@ -115,11 +129,30 @@ func (req *createCodeSandboxRequest) optionsHash() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// codeSandboxLimits are the limits a code sandbox runs with. IdleTimeoutMs 0
+// means no idle timeout.
+type codeSandboxLimits struct {
+	MaxConcurrency int   `json:"maxConcurrency"`
+	MemoryMb       int   `json:"memoryMb"`
+	IdleTimeoutMs  int64 `json:"idleTimeoutMs"`
+}
+
+// appliedLimits returns the limits a sandbox with req's settings runs with.
+// The service does not apply idleTimeoutMs: the idle window is the one of cfg.
+func (req *createCodeSandboxRequest) appliedLimits(cfg *config.APIConfig) codeSandboxLimits {
+	return codeSandboxLimits{
+		MaxConcurrency: req.MaxConcurrency,
+		MemoryMb:       req.MemoryMb,
+		IdleTimeoutMs:  ephemeralIdleWindow(cfg).Milliseconds(),
+	}
+}
+
 type codeSandboxResponse struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Created bool   `json:"created"`
-	State   string `json:"state"`
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	Created bool              `json:"created"`
+	State   string            `json:"state"`
+	Limits  codeSandboxLimits `json:"limits"`
 }
 
 // codeCreateError is a create failure with the response it gets.
@@ -153,11 +186,43 @@ type codeCreateResult struct {
 	created bool
 }
 
+// codeCreateOutcome is how one create ended, with the hash of its settings.
+type codeCreateOutcome struct {
+	hash string
+	res  *codeCreateResult
+	err  error
+}
+
+// createInTurn runs create, which has the settings of hash, when no other
+// create of key is in progress on this pod. Otherwise it returns the outcome
+// of that one, except its failure when its settings are other ones: that
+// failure can come from those settings, so createInTurn takes a new turn. ran
+// tells whether the result is from this call's create. It fails when ctx ends
+// between two turns.
+func createInTurn(ctx context.Context, flight *singleflight.Group, key, hash string, create func() (*codeCreateResult, error)) (*codeCreateResult, bool, error) {
+	for {
+		ran := false
+		// The error is in the outcome, so that a failure comes with its hash.
+		v, _, _ := flight.Do(key, func() (any, error) {
+			ran = true
+			res, err := create()
+			return &codeCreateOutcome{hash: hash, res: res, err: err}, nil
+		})
+		outcome := v.(*codeCreateOutcome)
+		if outcome.err == nil || outcome.hash == hash {
+			return outcome.res, ran, outcome.err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+	}
+}
+
 // handleCreateCodeSandbox handles POST /code/sandboxes: it returns the
 // current code sandbox of the name, or creates one. Concurrent creates of a
-// name on this pod share one create through flight; across pods the store's
-// unique name index decides, and a pod that loses deletes its runner sandbox
-// and returns the one that was saved.
+// name on this pod run one at a time through flight; across pods the store's
+// unique name index decides, and a create that loses deletes its runner
+// sandbox and returns the one that was saved.
 func handleCreateCodeSandbox(s codeSandboxStore, tenants tenantGetter, control SandboxControl, cfg *config.APIConfig, mrec *metrics.APIRecorder, quota *tenantQuota, flight *singleflight.Group) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		success := false
@@ -212,16 +277,13 @@ func handleCreateCodeSandbox(s codeSandboxStore, tenants tenantGetter, control S
 		// waiting for it must not fail with it, and a runner create in
 		// progress finishes anyway (see runnerCreateBudget).
 		shared := r.WithContext(context.WithoutCancel(r.Context()))
-		ran := false
-		v, err, _ := flight.Do(tenantID+"\x00"+req.Name, func() (any, error) {
-			ran = true
+		res, ran, err := createInTurn(r.Context(), flight, tenantID+"\x00"+req.Name, hash, func() (*codeCreateResult, error) {
 			return createCodeSandbox(shared, s, control, cfg, quota, owner, &req, hash)
 		})
 		if err != nil {
 			writeCodeCreateError(w, err)
 			return
 		}
-		res := v.(*codeCreateResult)
 		obs.FieldsFrom(r.Context()).Add("sandbox_id", res.rec.ID)
 		if res.rec.OptionsHash != hash {
 			writeErrorReason(w, http.StatusConflict, "sandbox name exists with other settings", reasonSettingsMismatch)
@@ -232,7 +294,8 @@ func handleCreateCodeSandbox(s codeSandboxStore, tenants tenantGetter, control S
 		if created {
 			code = http.StatusCreated
 		}
-		writeJSON(w, code, &codeSandboxResponse{ID: res.rec.ID, Name: res.rec.Name, Created: created, State: "ready"})
+		// The settings of the sandbox are those of req: their hashes are equal.
+		writeJSON(w, code, &codeSandboxResponse{ID: res.rec.ID, Name: res.rec.Name, Created: created, State: "ready", Limits: req.appliedLimits(cfg)})
 		success = true
 	}
 }
@@ -270,10 +333,15 @@ func createCodeSandbox(r *http.Request, s codeSandboxStore, control SandboxContr
 	if err != nil {
 		return nil, err
 	}
+	if existing != nil && !isPastIdleDeleteWindow(existing, cfg, time.Now().Unix()) {
+		return &codeCreateResult{rec: existing}, nil
+	}
+	// After the return of the current sandbox: a maximum lowered since its
+	// create must not refuse it.
+	if err := req.checkMaximums(cfg); err != nil {
+		return nil, &codeCreateError{code: http.StatusBadRequest, msg: err.Error()}
+	}
 	if existing != nil {
-		if !isPastIdleDeleteWindow(existing, cfg, time.Now().Unix()) {
-			return &codeCreateResult{rec: existing}, nil
-		}
 		// Past its idle window the sandbox is as good as gone, and its name
 		// would keep pointing to it until the sweeper ran.
 		if err := deleteIdleCodeSandbox(ctx, s, control, cfg, existing); err != nil {

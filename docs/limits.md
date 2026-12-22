@@ -57,7 +57,9 @@ One output event holds at most 64 KiB. There is no limit on the total output.
 | Run time of a task | required, no default | `spec.timeoutMs` | The task is cancelled. The stream ends with `error` code `timeout`. |
 | Largest run time | 1 min, at most 15 min | `CODE_DAEMON_MAX_TASK_TIMEOUT` | A larger `spec.timeoutMs` is lowered to it. |
 | Time to stop a task after a timeout, a cancel or a closed stream | 5 s | fixed | The runtime is stopped at once, and its other tasks end with `error` code `crashed`. Later tasks in the sandbox fail. |
-| Tasks at one time in a sandbox | `maxConcurrency` of the create, at most 32 | | |
+| Tasks at one time in a sandbox | `maxConcurrency` of the create, at most 32 | `SANDBOX_API_CODE_MAX_CONCURRENCY` sets the maximum. | `400` on create |
+| `idleTimeoutMs` of the create | at most 1 h. The service checks it and does not apply it. | `SANDBOX_API_CODE_MAX_IDLE_TIMEOUT` | `400` on create |
+| Output files of a finished task | kept for 5 min; 256 tasks and 512 MiB for all tasks of a sandbox | `CODE_DAEMON_OUTPUT_TTL`, `CODE_DAEMON_MAX_RETAINED_OUTPUT_BYTES`; the number of tasks is fixed | The files are removed, the oldest task first. A download gets `404`. A task whose files are larger than the byte limit ends with `error` code `output_limit`. |
 | Cancel with `DELETE` | 10 s | fixed | `503` |
 
 The limits on the files of a task are in [configuration.md](configuration.md#code-daemon).

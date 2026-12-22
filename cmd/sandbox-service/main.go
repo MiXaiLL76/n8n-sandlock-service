@@ -87,6 +87,10 @@ func run(logLevel *slog.LevelVar) error {
 	runtimeConfig.ServicePorts = servicePorts(cfg.ListenAddr, cfg.MetricsListenAddr)
 	if runnerConfig.CodeSandboxesEnabled {
 		runtimeConfig.CodeCPUPercent = runnerConfig.CodeCPUPercent
+		// One maximum is enough: the API and the runner are one process.
+		if envvar.Get("SANDBOX_API_CODE_MAX_MEMORY_MB") == "" {
+			cfg.CodeMaxMemoryMB = int(runnerConfig.CodeMaxMemoryMB)
+		}
 	}
 
 	if info, err := os.Stat(cfg.DataDir); err != nil || !info.IsDir() {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 )
 
@@ -108,6 +109,9 @@ func idleSweepConfig() *config.APIConfig {
 		IdleDeleteAfter:        24 * time.Hour,
 		IdleDeleteSafetyBuffer: time.Minute,
 		CodeSandboxesEnabled:   true,
+		CodeMaxConcurrency:     codetask.MaxSandboxConcurrency,
+		CodeMaxMemoryMB:        1024,
+		CodeMaxIdleTimeout:     time.Hour,
 	}
 }
 

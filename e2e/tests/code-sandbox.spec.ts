@@ -147,6 +147,33 @@ test.describe('code sandbox', () => {
     });
   });
 
+  test('a create returns its limits and refuses a limit over the maximum', async () => {
+    const again = await client.createCodeSandbox(settings);
+    expect(again.limits).toMatchObject({ maxConcurrency: 2, memoryMb: 512 });
+    await expect(
+      client.createCodeSandbox({ ...settings, name: `${name}-lanes`, maxConcurrency: 33 }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  test('the output files of a finished task can be downloaded and deleted', async () => {
+    const events = await runTask(sandboxId, taskInput('return [{ json: { n: 42 } }];'));
+    const done = events.at(-1) as { type: string; taskId: string };
+    expect(done, JSON.stringify(events)).toMatchObject({ type: 'done', outputs: [{ path: 'result.json' }] });
+
+    const chunks: Buffer[] = [];
+    for await (const chunk of await client.downloadCodeTaskOutput(sandboxId, done.taskId, 'result.json')) {
+      chunks.push(Buffer.from(chunk));
+    }
+    expect(JSON.parse(Buffer.concat(chunks).toString('utf-8'))).toMatchObject({ version: 1 });
+
+    await client.deleteCodeTaskOutputs(sandboxId, done.taskId);
+    await expect(client.downloadCodeTaskOutput(sandboxId, done.taskId, 'result.json')).rejects.toMatchObject({
+      status: 404,
+    });
+    // A second delete also succeeds.
+    await client.deleteCodeTaskOutputs(sandboxId, done.taskId);
+  });
+
   test('the n8n-python runtime is refused', async () => {
     await expect(
       client.createCodeSandbox({ ...settings, name: `${name}-python`, runtime: 'n8n-python' }),

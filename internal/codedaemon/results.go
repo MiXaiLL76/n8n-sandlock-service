@@ -10,6 +10,8 @@ import (
 	"os"
 	"path"
 	"syscall"
+
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 )
 
 const inlineResultMax = 1 << 20 // 1 MiB; default and maximum inline result size.
@@ -86,7 +88,7 @@ func collectOutputs(root *os.Root, limits Limits) ([]outputEntry, error) {
 		}
 		for _, entry := range children {
 			rel := path.Join(dir, entry.Name())
-			if !validFilePath(rel) {
+			if !codetask.ValidFilePath(rel) {
 				return nil, errInvalidOutput
 			}
 			if entry.IsDir() {
@@ -102,7 +104,8 @@ func collectOutputs(root *os.Root, limits Limits) ([]outputEntry, error) {
 			if len(entries) == limits.Files {
 				return nil, errOutputLimit
 			}
-			info, err := entry.Info()
+			// Read file metadata relative to the open output root.
+			info, err := root.Lstat(rel)
 			if err != nil {
 				return nil, err
 			}
@@ -117,6 +120,15 @@ func collectOutputs(root *os.Root, limits Limits) ([]outputEntry, error) {
 		}
 	}
 	return entries, nil
+}
+
+// inlinedResult returns an inline result for an error event, or nil when
+// done had none.
+func inlinedResult(result json.RawMessage) json.RawMessage {
+	if string(result) == "null" {
+		return nil
+	}
+	return result
 }
 
 // readResult reads a result.json that must still match its manifest entry and be valid JSON.

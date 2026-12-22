@@ -65,6 +65,9 @@ The limits of a sandbox, its files and its network are in [sandlock.md](sandlock
 | `SANDBOX_API_CODE_SANDBOXES_ENABLED` | `true` in the image | Serve the [code sandbox](API.md#code-sandboxes) routes. When `false`, they answer `404`. |
 | `SANDBOX_RUNNER_CODE_SANDBOXES_ENABLED` | `true` in the image | Create code sandboxes. When `false`, a create gets `502`. Set the two to the same value. |
 | `SANDBOX_RUNNER_CODE_MAX_MEMORY_MB` | `1024` | Largest `memoryMb` a code sandbox can ask for. A larger one gets `400`. At least `64`. |
+| `SANDBOX_API_CODE_MAX_MEMORY_MB` | the value of `SANDBOX_RUNNER_CODE_MAX_MEMORY_MB` | A lower maximum for `memoryMb`. Leave it unset: one maximum is enough. |
+| `SANDBOX_API_CODE_MAX_CONCURRENCY` | `32` | Largest `maxConcurrency` a code sandbox can ask for (`1`–`32`). A larger one gets `400`. |
+| `SANDBOX_API_CODE_MAX_IDLE_TIMEOUT` | `1h` | Largest `idleTimeoutMs` a code sandbox can ask for, at least `1ms`. A larger one gets `400`. |
 | `SANDBOX_RUNNER_CODE_CPU_PERCENT` | `100` | CPU limit of a code sandbox, as a percentage of one core. |
 | `SANDBOX_SANDLOCK_CODE_MEMORY_OVERHEAD_MB` | `1024` | Added to `memoryMb` for the code daemon and the runtime ([why](sandlock.md#code-sandboxes)). |
 | `SANDBOX_SANDLOCK_CODE_DAEMON_PATH` | `/usr/local/bin/code-daemon` | The code daemon binary. Code sandboxes must be able to read it. |
@@ -81,6 +84,8 @@ Set these variables on the service. It gives them to the code daemon of each cod
 | `CODE_DAEMON_MAX_INPUT_BYTES` | `67108864` | Total bytes of the input files of a task, `task.json` included (64 MiB; up to 1 GiB). |
 | `CODE_DAEMON_MAX_OUTPUT_BYTES` | `67108864` | Total bytes of the output files a task returns (64 MiB; up to 1 GiB). |
 | `CODE_DAEMON_MAX_FILES` | `256` | Most input files, and most output files, of a task (up to `4096`). |
+| `CODE_DAEMON_OUTPUT_TTL` | `5m` | How long the daemon keeps the output files of a finished task (`1ms`–`24h`). |
+| `CODE_DAEMON_MAX_RETAINED_OUTPUT_BYTES` | `536870912` | Total bytes of kept output files, all tasks of a sandbox together (512 MiB; up to 1 TiB). |
 | `CODE_DAEMON_RUNTIME_LOG_WRITES` | `16` | Writes of the runtime to its standard output, and to its standard error, that go into the daemon log, at most 1 KiB each (up to `10000`). Later output is dropped. |
 | `CODE_DAEMON_LOG_LEVEL` | `info` | Minimum log severity of the code daemons. |
 

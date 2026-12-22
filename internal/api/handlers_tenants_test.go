@@ -30,6 +30,9 @@ func newTestGateway(t *testing.T, adminKey string) (http.Handler, store.SandboxS
 		MaxFileBytes:         1024,
 		DefaultMaxSandboxes:  50,
 		CodeSandboxesEnabled: true,
+		CodeMaxConcurrency:   32,
+		CodeMaxMemoryMB:      1024,
+		CodeMaxIdleTimeout:   3600e9, // 1 h
 	}, &fakeSandboxControl{createErr: runnerruntime.ErrRuntimeNotReady}, metrics.NewAPIRecorder(false), NewActivityRecorder(s, nil), WithRunnerTransport(testRunnerTransport(t)))
 	if err != nil {
 		t.Fatalf("create gateway router: %v", err)

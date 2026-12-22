@@ -166,11 +166,12 @@ The variables of the upstream API (`SANDBOX_API_*`) keep their meaning, except t
 | `SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME` | `true` | Map `/home/user` in command text. |
 | `SANDBOX_API_CODE_SANDBOXES_ENABLED`, `SANDBOX_RUNNER_CODE_SANDBOXES_ENABLED` | `true` in the image | Serve the code sandbox routes and create code sandboxes. Set the two to the same value. |
 | `SANDBOX_RUNNER_CODE_MAX_MEMORY_MB` | `1024` | The largest `memoryMb` a create can ask for. |
+| `SANDBOX_API_CODE_MAX_CONCURRENCY`, `SANDBOX_API_CODE_MAX_IDLE_TIMEOUT` | `32`, `1h` | The largest `maxConcurrency` and `idleTimeoutMs` a create can ask for. |
 | `SANDBOX_RUNNER_CODE_CPU_PERCENT` | `100` | CPU limit of a code sandbox, as `SANDBOX_RUNNER_DEFAULT_CPU_PERCENT`. |
 | `SANDBOX_SANDLOCK_CODE_MEMORY_OVERHEAD_MB` | `1024` | Added to `memoryMb` of a code sandbox. |
 | `SANDBOX_SANDLOCK_CODE_DAEMON_PATH` | `/usr/local/bin/code-daemon` | The code daemon binary. Code sandboxes must be able to read it. |
 | `SANDBOX_SANDLOCK_CODE_RUNTIME_DIR` | `/opt/sandbox/code-runtime` | The runtime registry and the runtimes. |
-| `CODE_DAEMON_MAX_TASK_TIMEOUT`, `CODE_DAEMON_MAX_INPUT_BYTES`, `CODE_DAEMON_MAX_OUTPUT_BYTES`, `CODE_DAEMON_MAX_FILES`, `CODE_DAEMON_RUNTIME_LOG_WRITES`, `CODE_DAEMON_LOG_LEVEL` | see [configuration](configuration.md#code-daemon) | Set them on the service. It gives them to each code daemon. |
+| `CODE_DAEMON_MAX_TASK_TIMEOUT`, `CODE_DAEMON_MAX_INPUT_BYTES`, `CODE_DAEMON_MAX_OUTPUT_BYTES`, `CODE_DAEMON_MAX_FILES`, `CODE_DAEMON_OUTPUT_TTL`, `CODE_DAEMON_MAX_RETAINED_OUTPUT_BYTES`, `CODE_DAEMON_RUNTIME_LOG_WRITES`, `CODE_DAEMON_LOG_LEVEL` | see [configuration](configuration.md#code-daemon) | Set them on the service. It gives them to each code daemon. |
 | `SANDBOX_SANDLOCK_NET_DENY_PRIVATE` | `true` | Deny the private and special ranges. |
 | `SANDBOX_SANDLOCK_NET_DENY_LOOPBACK` | `true` | Deny loopback. |
 | `SANDBOX_SANDLOCK_NET_DENY_EXEMPT` | empty | IP addresses and CIDR ranges that stay reachable in the denied ranges, comma-separated. |
@@ -205,6 +206,8 @@ Each key stands for a variable and has its rules. A variable that the environmen
 | `daemon.exec_retain` | `SANDBOX_EXEC_RETAIN` |
 | `daemon.log_level` | `SANDBOX_DAEMON_LOG_LEVEL` |
 | `code.max_memory_mb` | `SANDBOX_RUNNER_CODE_MAX_MEMORY_MB` |
+| `code.max_concurrency` | `SANDBOX_API_CODE_MAX_CONCURRENCY` |
+| `code.max_idle_timeout` | `SANDBOX_API_CODE_MAX_IDLE_TIMEOUT` |
 | `code.cpu_percent` | `SANDBOX_RUNNER_CODE_CPU_PERCENT` |
 | `code.memory_overhead_mb` | `SANDBOX_SANDLOCK_CODE_MEMORY_OVERHEAD_MB` |
 | `code.daemon_path` | `SANDBOX_SANDLOCK_CODE_DAEMON_PATH` |
@@ -213,6 +216,8 @@ Each key stands for a variable and has its rules. A variable that the environmen
 | `code.daemon.max_input_bytes` | `CODE_DAEMON_MAX_INPUT_BYTES` |
 | `code.daemon.max_output_bytes` | `CODE_DAEMON_MAX_OUTPUT_BYTES` |
 | `code.daemon.max_files` | `CODE_DAEMON_MAX_FILES` |
+| `code.daemon.output_ttl` | `CODE_DAEMON_OUTPUT_TTL` |
+| `code.daemon.max_retained_output_bytes` | `CODE_DAEMON_MAX_RETAINED_OUTPUT_BYTES` |
 | `code.daemon.runtime_log_writes` | `CODE_DAEMON_RUNTIME_LOG_WRITES` |
 | `code.daemon.log_level` | `CODE_DAEMON_LOG_LEVEL` |
 
