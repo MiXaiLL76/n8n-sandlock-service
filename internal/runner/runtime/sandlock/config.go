@@ -187,13 +187,13 @@ func (c Config) validate() error {
 }
 
 // CheckGrantsStayOutOf checks that no read grant of a sandbox contains
-// directory or is in it. Call it for each directory that holds data of the
-// service: a grant there opens the database or every sandbox to every
-// sandbox.
+// directory or is in it. Call it for each directory that holds data or
+// settings of the service: a grant there opens the database or every sandbox
+// to every sandbox, or shows the settings.
 func (c Config) CheckGrantsStayOutOf(directory string) error {
 	// The comparison below is of path text, so it needs the full path.
 	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
-		return fmt.Errorf("data dir %q must be an absolute path in its shortest form", directory)
+		return fmt.Errorf("service directory %q must be an absolute path in its shortest form", directory)
 	}
 	granted := append(sandlockpolicy.SystemReadablePaths(), c.readablePaths()...)
 	for _, path := range append(granted, c.CodeRuntimeDir) {
@@ -201,7 +201,7 @@ func (c Config) CheckGrantsStayOutOf(directory string) error {
 			return fmt.Errorf("readable path %q must be an absolute path in its shortest form, and not /", path)
 		}
 		if sandlockpolicy.PathWithin(directory, path) || sandlockpolicy.PathWithin(path, directory) {
-			return fmt.Errorf("readable path %q and data dir %q must not contain each other", path, directory)
+			return fmt.Errorf("readable path %q and service directory %q must not contain each other", path, directory)
 		}
 	}
 	return nil

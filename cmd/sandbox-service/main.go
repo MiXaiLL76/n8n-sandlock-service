@@ -28,6 +28,7 @@ import (
 	"github.com/mixaill76/n8n-sandlock-service/internal/runner"
 	runnerconfig "github.com/mixaill76/n8n-sandlock-service/internal/runner/config"
 	sandlockruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime/sandlock"
+	"github.com/mixaill76/n8n-sandlock-service/internal/settingsfile"
 )
 
 const shutdownTimeout = 30 * time.Second
@@ -45,11 +46,21 @@ func main() {
 }
 
 func run(logLevel *slog.LevelVar) error {
+	// Before the first read of a variable: the file gives the variables that
+	// the environment does not set.
+	settings, err := settingsfile.FromEnvironment()
+	if err != nil {
+		return err
+	}
+	envvar.UseFallback(settings.Lookup)
 	cfg, err := config.LoadAPI()
 	if err != nil {
 		return err
 	}
 	logLevel.Set(cfg.LogLevel)
+	if settings.Path() != "" {
+		slog.Info("using settings file", "path", settings.Path(), "variables", settings.Variables())
+	}
 	runnerConfig, err := runnerconfig.Load()
 	if err != nil {
 		return err
@@ -65,6 +76,13 @@ func run(logLevel *slog.LevelVar) error {
 	// The database can be in another directory than the sandboxes.
 	if err := runtimeConfig.CheckGrantsStayOutOf(cfg.DataDir); err != nil {
 		return err
+	}
+	// A grant on the directory of the settings file shows the rules of the
+	// network to every sandbox.
+	if settings.Path() != "" {
+		if err := runtimeConfig.CheckGrantsStayOutOf(filepath.Dir(settings.Path())); err != nil {
+			return err
+		}
 	}
 	runtimeConfig.ServicePorts = servicePorts(cfg.ListenAddr, cfg.MetricsListenAddr)
 	if runnerConfig.CodeSandboxesEnabled {

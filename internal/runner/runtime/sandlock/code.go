@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
+	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 	sandlockpolicy "github.com/mixaill76/n8n-sandlock-service/internal/sandlock"
 )
@@ -49,15 +50,15 @@ var errNoCodeRuntime = errors.New("a code sandbox must name its runtime")
 type waitFunc func(ctx context.Context, sandboxID string, exited <-chan struct{}) error
 
 // codeDaemonSettingsFromEnvironment returns the code daemon variables the
-// operator set on the service. The code daemon gets no other variable of the
-// service.
+// operator set on the service or in the settings file. The code daemon gets
+// no other variable of the service.
 func codeDaemonSettingsFromEnvironment() map[string]string {
 	settings := map[string]string{}
 	for _, name := range []string{
 		"CODE_DAEMON_MAX_TASK_TIMEOUT", "CODE_DAEMON_MAX_INPUT_BYTES", "CODE_DAEMON_MAX_OUTPUT_BYTES",
 		"CODE_DAEMON_MAX_FILES", "CODE_DAEMON_RUNTIME_LOG_WRITES", "CODE_DAEMON_LOG_LEVEL",
 	} {
-		if value, set := os.LookupEnv(name); set {
+		if value := envvar.Get(name); value != "" {
 			settings[name] = value
 		}
 	}

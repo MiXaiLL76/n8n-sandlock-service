@@ -80,6 +80,9 @@ type process struct {
 
 func (p *process) Wait() (Exit, error) {
 	result, err := p.native.Wait()
+	// Wait of the library leaves the other processes of the sandbox alive.
+	// Shutdown ends them, so they do not hold the pipes open.
+	_, _ = p.native.Shutdown()
 	select {
 	case <-p.drained:
 	case <-time.After(outputDrainTimeout):

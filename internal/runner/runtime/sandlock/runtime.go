@@ -26,6 +26,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
 	sandlockpolicy "github.com/mixaill76/n8n-sandlock-service/internal/sandlock"
 )
@@ -117,11 +118,12 @@ func New(config Config) *Runtime {
 }
 
 // daemonSettingsFromEnvironment returns the daemon variables the operator set
-// on the service. The daemon gets no other variable of the service.
+// on the service or in the settings file. The daemon gets no other variable
+// of the service.
 func daemonSettingsFromEnvironment() map[string]string {
 	settings := map[string]string{}
 	for _, name := range []string{"SANDBOX_EXEC_MAX_EVENT_BYTES", "SANDBOX_EXEC_RETAIN", "SANDBOX_DAEMON_LOG_LEVEL"} {
-		if value, set := os.LookupEnv(name); set {
+		if value := envvar.Get(name); value != "" {
 			settings[name] = value
 		}
 	}

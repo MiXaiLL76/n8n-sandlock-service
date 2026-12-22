@@ -2,7 +2,7 @@
 
 The service reads environment variables. Surrounding whitespace is ignored, an empty value counts as unset, and a value that does not parse stops the service at startup. `SANDBOX_API_KEYS` is the only required variable.
 
-With `compose.yaml`, put the variables into the file `.env` next to it.
+With `compose.yaml`, put the variables into the file `.env` next to it. The settings of the sandboxes can go into a YAML file in place of variables ([sandlock.md](sandlock.md#settings-file)).
 
 [limits.md](limits.md) lists the limits that clients and operators run into. [sandlock.md](sandlock.md) tells how a sandbox is confined.
 

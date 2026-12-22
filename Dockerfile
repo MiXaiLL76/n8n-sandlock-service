@@ -10,8 +10,8 @@
 FROM golang:1.27-bookworm AS builder
 
 # The Go wrapper in go.mod and the native library must be the same version.
-ARG SANDLOCK_VERSION=v0.9.0
-ARG SANDLOCK_SHA256=215233725956aa66477dc08d1219590435c2a16f857ca848a78a349bdd1823c7
+ARG SANDLOCK_VERSION=v0.9.3
+ARG SANDLOCK_SHA256=cd618c6c769528f1bd9217cde0594385ba03c038fa7db03a7fb82bf7beeb7015
 ARG SANDLOCK_URL=https://github.com/multikernel/sandlock/releases/download/${SANDLOCK_VERSION}/sandlock-go-x86_64-unknown-linux-gnu.tar.gz
 
 # The archive has libsandlock_ffi.so, its header and its pkg-config file under
@@ -151,7 +151,6 @@ WORKDIR /var/lib/sandbox
 
 ENV SANDBOX_API_LISTEN_ADDR=:8080
 ENV SANDBOX_API_DATA_DIR=/var/lib/sandbox
-ENV SANDBOX_SANDLOCK_TEMPLATE_DIR=/opt/sandbox/template
 ENV SANDBOX_API_CODE_SANDBOXES_ENABLED=true
 ENV SANDBOX_RUNNER_CODE_SANDBOXES_ENABLED=true
 
