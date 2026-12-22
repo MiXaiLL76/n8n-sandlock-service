@@ -82,6 +82,7 @@ func newRealRuntime(t *testing.T, change func(*Config)) *realRuntime {
 		CodeDaemonPath:     filepath.Join(tools.Directory, "no-code-daemon"),
 		CodeRuntimeDir:     filepath.Join(tools.Directory, "no-code-runtime"),
 		RewriteCommandHome: true,
+		RewriteOutputHome:  true,
 		Network:            sandlockpolicy.DefaultNetworkPolicy(),
 	}
 	if change != nil {
@@ -318,22 +319,29 @@ func readFile(t *testing.T, path string) string {
 
 // TestRealSandboxLifecycle covers create, exec, the file API, stop, wake and
 // delete.
+// contractHome is the home that the output of a command shows.
+const contractHome = "/home/user"
+
 func TestRealSandboxLifecycle(t *testing.T) {
 	real := newRealRuntime(t, nil)
 	id := real.create(t, runnerruntime.EgressPublic)
 	home := real.home(id)
 
-	result := real.exec(t, id, `id -u; pwd; echo "$HOME"; echo "$TMPDIR"; cat /home/user/template.txt; echo; head -n 1 ~/venv/bin/tool; cat ~/.npmrc`, nil)
+	// The output shows the real home as the contract home. The two grep
+	// commands print 1 when the file holds the real home.
+	result := real.exec(t, id, `id -u; pwd; echo "$HOME"; echo "$TMPDIR"; cat /home/user/template.txt; echo; head -n 1 ~/venv/bin/tool; cat ~/.npmrc; grep -c "^#!$HOME/venv/bin/python" ~/venv/bin/tool; grep -c "^prefix=`+home+`/.npm-global" ~/.npmrc`, nil)
 	wantLines := []string{
 		strconv.Itoa(os.Getuid()),
-		home,
-		home,
+		contractHome,
+		contractHome,
 		tmpPath(sandboxDirectory(real.config.DataDir, id)),
 		templateText,
 		// The template path in a script of the virtual environment is the
 		// home now.
-		"#!" + home + "/venv/bin/python",
-		"prefix=" + home + "/.npm-global",
+		"#!" + contractHome + "/venv/bin/python",
+		"prefix=" + contractHome + "/.npm-global",
+		"1",
+		"1",
 	}
 	if lines := strings.Split(strings.TrimSpace(result.output), "\n"); result.exitCode != 0 || !slices.Equal(lines, wantLines) {
 		t.Fatalf("exit code %d, output %q, want the lines %q", result.exitCode, result.output, wantLines)

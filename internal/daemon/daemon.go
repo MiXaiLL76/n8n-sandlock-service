@@ -83,7 +83,7 @@ func Run(listenAddr string, cfg ExecConfig) error {
 	if os.Geteuid() == 0 {
 		return errRunsAsRoot
 	}
-	if err := SetHome(cfg.Home, cfg.RewriteCommandHome); err != nil {
+	if err := SetHome(cfg.Home, cfg.RewriteCommandHome, cfg.RewriteOutputHome); err != nil {
 		return err
 	}
 	// The daemon works without it, but a background job then stops when

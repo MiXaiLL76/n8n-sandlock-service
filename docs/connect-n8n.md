@@ -25,7 +25,7 @@ The answer has `key.api_key`. It is shown one time.
 
 | Topic | Behaviour here |
 | --- | --- |
-| Home directory | The real home is not `/home/user`. Requests can use `/home/user`; the output of commands shows the real path. See [sandlock.md](sandlock.md#the-home-directory). |
+| Home directory | The real home is not `/home/user`. Requests can use `/home/user`, and the output of commands shows `/home/user`: n8n reads the home from `echo $HOME`. See [sandlock.md](sandlock.md#the-home-directory). |
 | Volumes | There are none. A create with an optional volume succeeds and reports the volume with `attached: false`, `reason: not_found`. A create with a volume that is not optional gets `400`. Put shared files into `/shared`. |
 | Shared volumes API (`/shared-volumes`) | Removed: `404`. |
 | Code sandboxes (`/code/sandboxes`) | On in the image, with the `n8n-js` runtime only. `n8n-python` gets `502`. See [sandlock.md](sandlock.md#code-sandboxes). |

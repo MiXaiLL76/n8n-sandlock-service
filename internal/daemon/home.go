@@ -32,11 +32,14 @@ type homeConfig struct {
 	realHome string
 	// rewriteCommands also maps ContractHome in command text.
 	rewriteCommands bool
+	// rewriteOutput maps the real home in the output of commands back to
+	// ContractHome.
+	rewriteOutput bool
 }
 
 // SetHome makes realHome the home directory of the sandbox. An empty realHome
 // or ContractHome removes the mapping.
-func SetHome(realHome string, rewriteCommands bool) error {
+func SetHome(realHome string, rewriteCommands, rewriteOutput bool) error {
 	if realHome == "" || realHome == ContractHome {
 		homeMapping.Store(nil)
 		return nil
@@ -50,7 +53,7 @@ func SetHome(realHome string, rewriteCommands bool) error {
 			return fmt.Errorf("%w: %q", errHomeUnsafeCharacter, realHome)
 		}
 	}
-	homeMapping.Store(&homeConfig{realHome: realHome, rewriteCommands: rewriteCommands})
+	homeMapping.Store(&homeConfig{realHome: realHome, rewriteCommands: rewriteCommands, rewriteOutput: rewriteOutput})
 	return nil
 }
 
@@ -123,6 +126,17 @@ func toContractText(text string) string {
 		}
 		text = text[end:]
 	}
+}
+
+// rewriteOutput maps the real home in the output of a command to ContractHome,
+// if the mapping asks for it. A client that reads its home from the output,
+// as n8n does with "echo $HOME", then gets the path that requests use.
+func rewriteOutput(text string) string {
+	mapping := homeMapping.Load()
+	if mapping == nil || !mapping.rewriteOutput {
+		return text
+	}
+	return toContractText(text)
 }
 
 // rewriteCommand maps ContractHome in the text of a command, if the mapping

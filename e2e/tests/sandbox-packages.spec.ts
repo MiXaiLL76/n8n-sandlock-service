@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test';
 import './matchers';
-import { createSandbox, deleteSandbox, exec, execWithTransientRetry, internetEnv, realHome } from './helpers';
+import { createSandbox, deleteSandbox, exec, execWithTransientRetry, internetEnv, CONTRACT_HOME } from './helpers';
 
 // A sandbox has no root: /usr/local is read-only to it and apt-get is gone, so
 // every install lands under its home. Nothing in the sandbox can add the two
 // install roots or the toolchain back, so these tests pin all three.
 //
-// The output of a command shows the real home, not /home/user. The installs
+// The output of a command shows the home as /home/user. The installs
 // need the internet: behind a proxy, set E2E_SANDBOX_PROXY (see e2e/README.md).
 test.describe('sandbox package installation', () => {
   test('pip installs into the prebuilt venv', async () => {
@@ -19,8 +19,8 @@ test.describe('sandbox package installation', () => {
       );
       expect(prefix).toHaveSucceeded();
       expect(prefix.stdout.trim().split('\n')).toEqual([
-        `${realHome(id)}/venv/bin/pip`,
-        `${realHome(id)}/venv`,
+        `${CONTRACT_HOME}/venv/bin/pip`,
+        `${CONTRACT_HOME}/venv`,
       ]);
 
       // The same command against /usr/bin/python3 would be refused: Debian
@@ -33,7 +33,7 @@ test.describe('sandbox package installation', () => {
 
       const imported = await exec(id, 'python3 -c "import six; print(six.__file__)"');
       expect(imported).toHaveSucceeded();
-      expect(imported.stdout).toContain(`${realHome(id)}/venv`);
+      expect(imported.stdout).toContain(`${CONTRACT_HOME}/venv`);
     } finally {
       await deleteSandbox(id);
     }
@@ -49,7 +49,7 @@ test.describe('sandbox package installation', () => {
         timeoutMs: 60_000,
       });
       expect(prefix).toHaveSucceeded();
-      expect(prefix.stdout.trim()).toBe(`prefix=${realHome(id)}/.npm-global`);
+      expect(prefix.stdout.trim()).toBe(`prefix=${CONTRACT_HOME}/.npm-global`);
 
       const installed = await exec(id, 'npm install -g --ignore-scripts semver', {
         timeoutMs: 120_000,
@@ -61,7 +61,7 @@ test.describe('sandbox package installation', () => {
       // the files exist.
       const ran = await exec(id, 'command -v semver && semver 1.2.3');
       expect(ran).toHaveSucceeded();
-      expect(ran.stdout.trim().split('\n')).toEqual([`${realHome(id)}/.npm-global/bin/semver`, '1.2.3']);
+      expect(ran.stdout.trim().split('\n')).toEqual([`${CONTRACT_HOME}/.npm-global/bin/semver`, '1.2.3']);
     } finally {
       await deleteSandbox(id);
     }

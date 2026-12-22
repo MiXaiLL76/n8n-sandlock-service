@@ -30,6 +30,8 @@ files:
   #  - /opt/models
   # Map /home/user in command text to the real home.
   rewrite_command_home: true
+  # Map the real home in the output of commands back to /home/user.
+  rewrite_output_home: true
 
 # Rules for sandboxes with public egress. A sandbox with egress "none" has no
 # network.

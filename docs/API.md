@@ -382,7 +382,7 @@ $HOME/venv/bin:$HOME/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/u
 
 `env` layers on top, so a supplied `PATH` replaces this one.
 
-**Home directory.** Requests can name the home as `/home/user`: the service maps that prefix to the real home in file paths, in `workdir`, in `env` values and in the text of a command. The output of a command shows the real path, and a path that a program builds itself is not mapped, so use `$HOME` or `~` there. A path outside the home and the system directories gives a permission error. Details: [sandlock.md](sandlock.md#the-home-directory).
+**Home directory.** Requests can name the home as `/home/user`: the service maps that prefix to the real home in file paths, in `workdir`, in `env` values and in the text of a command. In the output of a command the service maps the real home back to `/home/user`. A path that a program builds itself is not mapped, so use `$HOME` or `~` there. A path outside the home and the system directories gives a permission error. Details: [sandlock.md](sandlock.md#the-home-directory).
 
 A sandbox has no root and no `sudo`, so `apt-get` does not work. Install packages
 unprivileged instead. Each command below writes only under the home:

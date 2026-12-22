@@ -98,7 +98,7 @@ func HandleExec(ctx context.Context, command string, env []string, workdir strin
 	go func() {
 		defer close(stdoutDone)
 		err := streamLines(stdoutPipe, func(data string) {
-			callback(Response{Type: ResponseTypeStdout, Data: data})
+			callback(Response{Type: ResponseTypeStdout, Data: rewriteOutput(data)})
 		})
 		if err != nil {
 			slog.Warn("read stdout", "err", err)
@@ -110,7 +110,7 @@ func HandleExec(ctx context.Context, command string, env []string, workdir strin
 	go func() {
 		defer close(stderrDone)
 		err := streamLines(stderrPipe, func(data string) {
-			callback(Response{Type: ResponseTypeStderr, Data: data})
+			callback(Response{Type: ResponseTypeStderr, Data: rewriteOutput(data)})
 		})
 		if err != nil {
 			slog.Warn("read stderr", "err", err)

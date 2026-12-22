@@ -620,6 +620,7 @@ func (r *Runtime) spec(managed *sandbox) sandlockpolicy.Spec {
 	environment["TMPDIR"] = tmp
 	environment["SANDBOX_DAEMON_HOME"] = home
 	environment["SANDBOX_DAEMON_REWRITE_COMMAND_HOME"] = fmt.Sprint(r.config.RewriteCommandHome)
+	environment["SANDBOX_DAEMON_REWRITE_OUTPUT_HOME"] = fmt.Sprint(r.config.RewriteOutputHome)
 
 	spec := sandlockpolicy.Spec{
 		Name:             sandboxName(managed.id),

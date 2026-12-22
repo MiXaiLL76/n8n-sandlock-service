@@ -76,6 +76,7 @@ func newHarness(t *testing.T, change func(*Config)) *harness {
 		TemplateDir:        templateDir,
 		DaemonPath:         daemonPath,
 		RewriteCommandHome: true,
+		RewriteOutputHome:  true,
 		Network:            sandlockpolicy.DefaultNetworkPolicy(),
 	}
 	if change != nil {
@@ -191,6 +192,7 @@ func TestCreateStartsConfinedDaemon(t *testing.T) {
 		"TMPDIR":                              tmpPath(directory),
 		"SANDBOX_DAEMON_HOME":                 home,
 		"SANDBOX_DAEMON_REWRITE_COMMAND_HOME": "true",
+		"SANDBOX_DAEMON_REWRITE_OUTPUT_HOME":  "true",
 		"SANDBOX_EXEC_RETAIN":                 "1m",
 	}
 	for name, value := range want {
