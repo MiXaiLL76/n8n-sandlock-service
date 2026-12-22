@@ -84,7 +84,7 @@ The mapping is for compatibility. It is not a security boundary: Landlock keeps 
 
 ### The home template
 
-The image holds the template at `/opt/sandbox/template`: a Python virtual environment, and `workspace` with the packages of `sandbox-workspace/`. Build with `N8N_WORKFLOW_SDK_VERSION`, `N8N_TSX_VERSION` and `N8N_TYPESCRIPT_VERSION` to pin `@n8n/workflow-sdk`, `tsx` and `typescript` to the versions that the n8n instance asks for ([connect-n8n.md](connect-n8n.md#n8n-with-no-way-to-the-npm-registry)); its first `npm install` in a sandbox then needs no network. On create the runtime copies it with `cp -a --reflink=auto`, replaces the template path in the scripts of the virtual environment, and writes `.npmrc`.
+The image holds the template at `/opt/sandbox/template`: a Python virtual environment, and `workspace` with the packages of `sandbox-workspace/`. Build with `N8N_WORKFLOW_SDK_VERSION`, `N8N_TSX_VERSION` and `N8N_TYPESCRIPT_VERSION` to pin `@n8n/workflow-sdk`, `tsx` and `typescript` to the versions that the n8n instance asks for ([connect-n8n.md](connect-n8n.md#package-versions-in-the-image)), so that npm in a sandbox downloads less. The `npm install` of n8n is in [connect-n8n.md](connect-n8n.md#the-npm-install-of-n8n). On create the runtime copies it with `cp -a --reflink=auto`, replaces the template path in the scripts of the virtual environment, and writes `.npmrc`.
 
 ## Code sandboxes
 

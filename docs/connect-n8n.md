@@ -33,9 +33,33 @@ The answer has `key.api_key`. It is shown one time.
 | Memory | The default limit is 2048 MB of reserved memory for each sandbox. |
 | Network | Private addresses and loopback are denied. Behind a proxy on a private address, set `SANDBOX_SANDLOCK_NET_DENY_EXEMPT=<proxy address>` in `.env`. The service gives commands no proxy variables: the client sends them in `env`. |
 
-## n8n with no way to the npm registry
+## The npm install of n8n
 
-On the first use of a sandbox, n8n writes its own `package.json` into `workspace` and runs `npm install`. That install needs the registry, unless the image already holds the versions of `@n8n/workflow-sdk`, `tsx` and `typescript` that n8n asks for. Set them in `.env` and build the image again. These are the versions for n8n 3.7.4:
+On the first use of a sandbox, n8n writes its own `package.json` into `workspace` and runs `npm install`. A released n8n (seen with 3.7.4) also uploads its own packages as archives into `workspace/.n8n-packages` and installs them from there. npm gets the dependencies of these packages from the registry, so the sandbox needs a way to the registry. Without one, the install ends after 120 s and n8n starts it again: a command of the n8n assistant then never runs.
+
+### Behind a proxy
+
+npm in a sandbox reads the file `.npm-global/etc/npmrc` of its home, which comes from the home template. Put the proxy into a file `npmrc` next to `compose.yaml`:
+
+```ini
+proxy=http://<proxy address>:<port>
+https-proxy=http://<proxy address>:<port>
+```
+
+Mount it into the template with a file `compose.override.yaml`:
+
+```yaml
+services:
+  sandbox-service:
+    volumes:
+      - ./npmrc:/opt/sandbox/template/.npm-global/etc/npmrc:ro
+```
+
+A proxy on a private address must also be in `SANDBOX_SANDLOCK_NET_DENY_EXEMPT`. A sandbox that exists keeps the file it has: only a new sandbox gets the change.
+
+### Package versions in the image
+
+The image can hold the versions of `@n8n/workflow-sdk`, `tsx` and `typescript` that n8n asks for, so npm downloads less. Set them in `.env` and build the image again. These are the versions for n8n 3.7.4:
 
 ```bash
 N8N_WORKFLOW_SDK_VERSION=1.7.2
@@ -43,7 +67,7 @@ N8N_TSX_VERSION=4.19.3
 N8N_TYPESCRIPT_VERSION=7.0.2
 ```
 
-`npm install` in a sandbox then answers `up to date` and uses no network. A variable that is not set keeps the version of `sandbox-workspace/package.json`. One version that is not the same sends the install to the registry.
+A variable that is not set keeps the version of `sandbox-workspace/package.json`. An n8n that uploads no package archives asks for these three packages by version. With the same versions in the image, its `npm install` answers `up to date` and uses no network.
 
 The versions change with n8n: build the image again after an n8n update. Find them in the n8n repository at the tag of your version:
 

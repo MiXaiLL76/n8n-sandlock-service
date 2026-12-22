@@ -11,8 +11,7 @@ services:
         HTTPS_PROXY: ${HTTPS_PROXY:-${https_proxy:-}}
         NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1}
         # Package versions that the n8n instance asks for (docs/connect-n8n.md).
-        # The image preinstalls them, so the first npm install inside a
-        # sandbox needs no network.
+        # The image preinstalls them, so npm in a sandbox downloads less.
         N8N_WORKFLOW_SDK_VERSION: ${N8N_WORKFLOW_SDK_VERSION:-}
         N8N_TSX_VERSION: ${N8N_TSX_VERSION:-}
         N8N_TYPESCRIPT_VERSION: ${N8N_TYPESCRIPT_VERSION:-}

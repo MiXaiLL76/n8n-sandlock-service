@@ -81,7 +81,7 @@ Git writes of a fetch can fail on a network share. Do the comparison in a clone 
 
    `sdk/src` and `sdk/test` are the same as upstream, so their patches apply with no change. `sdk/README.md`, `docs/` and the Go code are different: move a rejected hunk by hand.
 
-5. Set `N8N_WORKFLOW_SDK_VERSION`, `N8N_TSX_VERSION` and `N8N_TYPESCRIPT_VERSION` to the versions of the n8n instance when you build the image ([connect-n8n.md](connect-n8n.md#n8n-with-no-way-to-the-npm-registry)). The versions in `sandbox-workspace/package.json` are only the defaults.
+5. Set `N8N_WORKFLOW_SDK_VERSION`, `N8N_TSX_VERSION` and `N8N_TYPESCRIPT_VERSION` to the versions of the n8n instance when you build the image ([connect-n8n.md](connect-n8n.md#package-versions-in-the-image)). The versions in `sandbox-workspace/package.json` are only the defaults.
 
 6. Run the checks of [AGENTS.md](https://github.com/MiXaiLL76/n8n-sandlock-service/blob/main/AGENTS.md).
 
