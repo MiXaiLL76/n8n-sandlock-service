@@ -56,7 +56,8 @@ func codeDaemonSettingsFromEnvironment() map[string]string {
 	settings := map[string]string{}
 	for _, name := range []string{
 		"CODE_DAEMON_MAX_TASK_TIMEOUT", "CODE_DAEMON_MAX_INPUT_BYTES", "CODE_DAEMON_MAX_OUTPUT_BYTES",
-		"CODE_DAEMON_MAX_FILES", "CODE_DAEMON_RUNTIME_LOG_WRITES", "CODE_DAEMON_LOG_LEVEL",
+		"CODE_DAEMON_MAX_FILES", "CODE_DAEMON_OUTPUT_TTL", "CODE_DAEMON_MAX_RETAINED_OUTPUT_BYTES",
+		"CODE_DAEMON_RUNTIME_LOG_WRITES", "CODE_DAEMON_LOG_LEVEL",
 	} {
 		if value := envvar.Get(name); value != "" {
 			settings[name] = value

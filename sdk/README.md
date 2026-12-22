@@ -87,7 +87,7 @@ The timeout does not apply to `exec`, `resumeExecution` and `runCodeTask`, becau
 
 ### Code sandboxes
 
-`createCodeSandbox` returns the current code sandbox of a name, or creates one. It is idempotent on the name, so it is retried like any idempotent method. Aborting `signal` stops the request and its retries, and the create fails with a `SandboxServiceError` with `status` `0`. The service can still create the sandbox. A name whose sandbox has other settings fails with a `SandboxServiceError` with `status` `409` and `reason` `sandbox_settings_mismatch`.
+`createCodeSandbox` returns the current code sandbox of a name, or creates one. It is idempotent on the name, so it is retried like any idempotent method. Aborting `signal` stops the request and its retries, and the create fails with a `SandboxServiceError` with `status` `0`. The service can still create the sandbox. A name whose sandbox has other settings fails with a `SandboxServiceError` with `status` `409` and `reason` `sandbox_settings_mismatch`. A limit over the service maximum fails with `status` `400`. The sandbox returns the `limits` it runs with: `maxConcurrency` and `memoryMb` are the values of the create.
 
 ```ts
 const code = await client.createCodeSandbox({
@@ -118,11 +118,25 @@ for await (const event of events) {
 
 `runCodeTask` is never retried, also not on a `429`, because a stream input cannot be sent twice. A refused task fails with a `SandboxServiceError` before any event. A refused task, or a task with invalid options, destroys its stream inputs. Open them again before you retry it. Ending the iteration early, or calling `return()` or `throw()` on the events, closes the event stream and stops the upload. Aborting `signal` does the same, and the next read fails with a `SandboxServiceError` with `status` `0`. A line that is not a JSON object with a known `type` fails the iteration with an `InvalidStreamEventError`.
 
-`cancelCodeTask` cancels a running task. The task's stream then ends with an `error` event with code `cancelled`. A task that is not running fails with a `SandboxServiceError` with `status` `404`. A task ID that is not 1 to 128 letters, digits, `_` or `-` fails before any request. Closing the stream also cancels the task. A task that finishes before it stops sends its result instead. If the task does not stop within 5 seconds, the shared runtime of the sandbox is stopped at once. Its other tasks then end with an `error` event with code `crashed`, and later tasks in the sandbox fail.
+`cancelCodeTask` cancels a running task. The task's stream then ends with an `error` event with code `cancelled`. For a finished task, it removes the task's output files. A task ID that the sandbox does not know fails with a `SandboxServiceError` with `status` `404`. A task ID that is not 1 to 128 letters, digits, `_` or `-` fails before any request. Closing the stream also cancels the task. A task that finishes before it stops sends its result instead. If the task does not stop within 5 seconds, the shared runtime of the sandbox is stopped at once. Its other tasks then end with an `error` event with code `crashed`, and later tasks in the sandbox fail.
 
 ```ts
 await client.cancelCodeTask(code.id, 't_1');
 ```
+
+`downloadCodeTaskOutput` downloads one output file of a finished task as a stream. Its `path` comes from the `outputs` of the task's `done` event. A file that the task no longer has, for example after `outputExpiresAt`, fails with `status` `404`. Aborting `signal` destroys the stream with `status` `0`. Retries stop when the response starts. A connection that fails later fails the stream with a Node.js error such as `ECONNRESET`, not a `SandboxServiceError`.
+
+`deleteCodeTaskOutputs` deletes the output files of a task before they expire. It also cancels a task that still runs, and treats a 404 as success.
+
+```ts
+import { pipeline } from 'node:stream/promises';
+
+const file = await client.downloadCodeTaskOutput(code.id, 't_1', 'result.json');
+await pipeline(file, fs.createWriteStream('result.json'));
+await client.deleteCodeTaskOutputs(code.id, 't_1');
+```
+
+A sandbox ID that is not a UUID, or an output path that the service does not accept, fails before any request.
 
 `deleteCodeSandbox` deletes a code sandbox by id. `deleteCodeSandboxByName` deletes all code sandboxes of a name, draining ones too. Both stop all tasks of the deleted sandboxes, and both treat a 404 as success.
 

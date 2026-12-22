@@ -6,9 +6,9 @@ This service is a fork of [n8n-io/n8n-sandbox-service](https://github.com/n8n-io
 
 | | |
 |---|---|
-| Upstream commit | `172bca3ca4cc` — `sdk: release v1.6.0 (#433)` |
-| Upstream tag | `sdk/v1.6.0` (the service tag before it is `service/v1.18.1`) |
-| Date of the update | 2026-12-09 |
+| Upstream commit | `a91b3a3` — `service: release v1.19.0 (#446)` |
+| Upstream tag | `service/v1.19.0` (the SDK tag before it is `sdk/v1.7.0`) |
+| Date of the update | 2026-12-22 |
 
 All upstream commits up to this one are in the fork or are in the list of skipped commits below.
 
@@ -18,28 +18,32 @@ All upstream commits up to this one are in the fork or are in the list of skippe
 |---|---|---|---|
 | 2026-12-03 | `caaac57e` | after `sdk/v1.5.0`, `service/v1.17.0` | `orig-n8n-sandbox` (the first import) |
 | 2026-12-09 | `172bca3c` | `sdk/v1.6.0` | `update/v1.6.0` |
+| 2026-12-22 | `a91b3a3` | `service/v1.19.0`, `sdk/v1.7.0` | `update/v1.19.0` |
 
-## Update to `sdk/v1.6.0`
+## Update to `service/v1.19.0`
 
-Range: `caaac57e..172bca3c`, 11 commits.
+Range: `172bca3c..a91b3a3`, 20 commits.
 
 Taken:
 
 | Upstream commit | Change |
 |---|---|
-| `3bd9a5e` | The file routes answer `400` for `EISDIR` and `ENOTDIR`. |
-| `1ff8064`, `c137895`, `172bca3` | SDK 1.6.0: `retryAfterMs` in `SandboxServiceError`, the shared volume methods. |
-| `f1ab17f` | `@n8n/workflow-sdk` 1.4.2 in `sandbox-workspace`. |
+| `7d00b0a` | The code daemon keeps the output files of a finished task until they expire (`CODE_DAEMON_OUTPUT_TTL`, `CODE_DAEMON_MAX_RETAINED_OUTPUT_BYTES`). A `DELETE` of a finished task removes them. Changed in the fork: when there is no room, the daemon removes the oldest files (upstream fails the new task with `output_limit`), and a daemon removes the task directories of the daemon before it at its start (`internal/codedaemon/leftovers.go`). |
+| `a36318f`, `d290605` | `GET /code/sandboxes/{id}/tasks/{taskId}/outputs/{path}`. |
+| `365e8e8` | A failed create of a code sandbox is not shared with a create that has other settings. |
+| `d26f799` | The create of a code sandbox checks `SANDBOX_API_CODE_MAX_*` and returns `limits`. In the fork, `limits.maxConcurrency` is the value of the request, because the fork applies it, and the memory maximum of the API follows `SANDBOX_RUNNER_CODE_MAX_MEMORY_MB`. |
+| `3249959`, `2c6502e`, `cbad71a`, `a5a92d7` | SDK 1.7.0: `downloadCodeTaskOutput`, `deleteCodeTaskOutputs`, `limits`, the abort signal of `listSharedVolumes`. |
+| `0f77fc5` | `golang.org/x/sys` 0.51.0 and `modernc.org/sqlite` 1.64.0. The other modules of the commit are not in the fork. |
 
 Skipped, because the fork does not have the code:
 
 | Upstream commit | Change |
 |---|---|
-| `744efe7` | `SANDBOX_RUNNER_SANDBOX_KINDS` replaces `SANDBOX_RUNNER_CODE_SANDBOXES_ENABLED`. The fork keeps the old variable. |
-| `8a2803d` | `SANDBOX_API_RUNNER_API_KEY` is required. The fork has no runner key. |
-| `ca9cbf5` | The uid of the user in `Dockerfile.api`. |
-| `f0daa1c` | The Docker runtime removes old sandbox images. |
-| `f9bfd3e`, `70dce1e` | Version bumps of the service and the chart. |
+| `e002add`, `709b782`, `5e74e72` | The runtime volume of a code sandbox. The fork has the runtimes in the image, so a create never answers `422`. |
+| `366fce7` | The owner of a runner cordon. |
+| `538f8a7` | The code base image. |
+| `a008dba`, `4a3d564`, `abeb20e`, `1242147` | The chart, Firecracker, the upstream e2e setup, a volume test. |
+| `87abc39`, `a91b3a3` | Version bumps of the service and the chart. |
 
 ## How to update
 
@@ -59,7 +63,7 @@ Git writes of a fetch can fail on a network share. Do the comparison in a clone 
    git log --oneline --reverse <base>..<target>
    ```
 
-3. For each commit, see which of its files the fork has:
+3. For each commit, see which of its files the fork has. For a file that the fork changed, merge the whole range with `git merge-file <fork file> <file at base> <file at target>`: a patch of one commit does not apply there.
 
    ```sh
    git show --stat --format= <commit> | sed '$d' | while read -r file rest; do

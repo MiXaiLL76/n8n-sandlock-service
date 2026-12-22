@@ -14,18 +14,36 @@ export interface CreateCodeSandboxOptions {
   name: string;
   runtime: CodeRuntime;
   /**
-   * Version of the runtime image. Should match the n8n version. 1 to 64
-   * characters from `A-Z`, `a-z`, `0-9`, `.`, `+` and `-`.
+   * Version of the runtime. Should match the n8n version. 1 to 64 characters
+   * from `A-Z`, `a-z`, `0-9`, `.`, `+` and `-`, ending with a letter or a
+   * digit. The create of a new sandbox fails with `422` and reason
+   * `runtime_volume_not_found` if the runtime volume of `runtime` and this
+   * version is not published.
    */
   runtimeVersion: string;
-  /** Number of lanes: each lane runs one task at a time. */
+  /**
+   * Number of lanes: each lane runs one task at a time. Not applied yet: the
+   * sandbox runs one lane. More than the service maximum fails with `400`.
+   */
   maxConcurrency: number;
-  /** Total sandbox memory in MB. At least 64. */
+  /** Total sandbox memory in MB. At least 64. More than the service maximum fails with `400`. */
   memoryMb: number;
+  /** Not applied yet. More than the service maximum fails with `400`. */
   idleTimeoutMs?: number;
   maxAgeMs?: number;
   /** Aborts the create and its retries. Not sent to the service. */
   signal?: AbortSignal;
+}
+
+/**
+ * Limits a code sandbox runs with. Only `memoryMb` is the value of the create.
+ * The service sets the other two: it does not apply their create values yet.
+ */
+export interface CodeSandboxLimits {
+  maxConcurrency: number;
+  memoryMb: number;
+  /** `0` when the sandbox has no idle timeout. */
+  idleTimeoutMs: number;
 }
 
 /** A code sandbox, as returned by `createCodeSandbox`. */
@@ -35,6 +53,7 @@ export interface CodeSandbox {
   /** True only for the create that made the sandbox. */
   created: boolean;
   state: "ready";
+  limits: CodeSandboxLimits;
 }
 
 /**
@@ -114,13 +133,22 @@ export interface CodeTaskDoneEvent {
   result: unknown;
   /** Output files of the task. Empty when there are none. */
   outputs: CodeTaskOutput[];
+  /**
+   * ISO 8601 time until which the output files can be downloaded. Only when
+   * `outputs` is not empty. `cancelCodeTask` or a daemon shutdown removes
+   * them earlier.
+   */
+  outputExpiresAt?: string;
 }
 
 /**
  * Why a task failed:
  * - `user_error`: the task code failed.
  * - `invalid`: the outputs or `result.json` are not valid, or are too large.
- * - `crashed`: the runtime is not available or stopped.
+ * - `output_limit`: the task completed, but the daemon has no room to keep
+ *   its output files.
+ * - `crashed`: the runtime is not available or stopped, or the task completed
+ *   but the daemon shut down before it could keep the output files.
  * - `timeout`: the task ran longer than its timeout.
  * - `cancelled`: the task was cancelled, for example because its stream
  *   closed.
@@ -129,7 +157,13 @@ export interface CodeTaskDoneEvent {
  * the daemon stops the runtime. Its other tasks then end with `crashed`, and
  * later tasks in the sandbox fail.
  */
-export type CodeTaskErrorCode = "user_error" | "invalid" | "crashed" | "timeout" | "cancelled";
+export type CodeTaskErrorCode =
+  | "user_error"
+  | "invalid"
+  | "output_limit"
+  | "crashed"
+  | "timeout"
+  | "cancelled";
 
 /** Terminal event of a task that failed. */
 export interface CodeTaskErrorEvent {
@@ -139,7 +173,11 @@ export interface CodeTaskErrorEvent {
   message: string;
   /** The error from the runtime. Only for `user_error`. */
   userError?: unknown;
-  /** Content of `result.json`, when it is valid and small enough. Only for `user_error`. */
+  /**
+   * Content of `result.json`, when it is valid and small enough. Only for
+   * `user_error`, and for a completed task whose output files the daemon could
+   * not keep (`output_limit` or `crashed`).
+   */
   result?: unknown;
 }
 

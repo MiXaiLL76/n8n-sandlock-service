@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 	"github.com/mixaill76/n8n-sandlock-service/internal/daemonlisten"
 	"github.com/mixaill76/n8n-sandlock-service/internal/envvar"
 )
@@ -46,10 +47,15 @@ type Config struct {
 	// stderr that reach the daemon log. Non-positive uses the default of 16.
 	RuntimeLogWrites int
 	MaxTimeout       time.Duration // Service cap on the execution budget a request sets.
+	OutputTTL        time.Duration // How long outputs are available after publication.
+	RetainedBytes    int           // Total retained output budget across tasks.
 }
 
 func LoadConfig() (Config, error) {
-	cfg := Config{ListenAddr: ":8081", MaxConcurrency: 1, RuntimeLogWrites: defaultRuntimeLogWrites}
+	cfg := Config{
+		ListenAddr: ":8081", MaxConcurrency: codetask.DefaultSandboxConcurrency, RuntimeLogWrites: defaultRuntimeLogWrites,
+		OutputTTL: defaultOutputTTL, RetainedBytes: defaultRetainedBytes,
+	}
 	envvar.String("CODE_DAEMON_LISTEN_ADDR", &cfg.ListenAddr)
 	// Read with os.Getenv: the token is used as it is, with no trimming.
 	cfg.Token = os.Getenv("CODE_DAEMON_TOKEN")
@@ -58,7 +64,7 @@ func LoadConfig() (Config, error) {
 	if daemonlisten.IsUnix(cfg.ListenAddr) && cfg.Token == "" {
 		return Config{}, errTokenMissing
 	}
-	if err := envvar.IntBetween("CODE_DAEMON_MAX_CONCURRENCY", &cfg.MaxConcurrency, 1, 32); err != nil {
+	if err := envvar.IntBetween(codetask.SandboxConcurrencyEnv, &cfg.MaxConcurrency, 1, codetask.MaxSandboxConcurrency); err != nil {
 		return Config{}, err
 	}
 	limits, err := loadLimits()
@@ -70,6 +76,12 @@ func LoadConfig() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.MaxTimeout, err = loadMaxTaskTimeout(); err != nil {
+		return Config{}, err
+	}
+	if err := envvar.DurationBetween("CODE_DAEMON_OUTPUT_TTL", &cfg.OutputTTL, time.Millisecond, 24*time.Hour); err != nil {
+		return Config{}, err
+	}
+	if err := envvar.IntBetween("CODE_DAEMON_MAX_RETAINED_OUTPUT_BYTES", &cfg.RetainedBytes, 1, 1<<40); err != nil { // 1 TiB
 		return Config{}, err
 	}
 	return cfg, nil

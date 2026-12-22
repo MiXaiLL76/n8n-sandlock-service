@@ -5,13 +5,13 @@ package codedaemon
 import (
 	"errors"
 	"io"
-	"io/fs"
 	"mime"
 	"mime/multipart"
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
+
+	"github.com/mixaill76/n8n-sandlock-service/internal/codetask"
 )
 
 var (
@@ -19,13 +19,9 @@ var (
 	errInvalidInputPart = errors.New("invalid input part")
 )
 
-func validFilePath(path string) bool {
-	return len(path) <= 1024 && path != "." && fs.ValidPath(path) && !strings.ContainsAny(path, "\\\x00")
-}
-
 // stageInputs creates a private task directory and removes it if staging fails.
 func (d *Daemon) stageInputs(mr *multipart.Reader) (string, error) {
-	dir, err := os.MkdirTemp(d.cfg.WorkDir, "task-")
+	dir, err := os.MkdirTemp(d.cfg.WorkDir, taskDirectoryPrefix)
 	if err != nil {
 		return "", err
 	}
@@ -65,7 +61,7 @@ func writeInputs(dir string, mr *multipart.Reader, limits Limits) error {
 		// Part.FileName strips directory components; the protocol preserves them.
 		_, params, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
 		rel := params["filename"]
-		if err != nil || part.FormName() != "input" || !validFilePath(rel) {
+		if err != nil || part.FormName() != "input" || !codetask.ValidFilePath(rel) {
 			return errInvalidInputPart
 		}
 		files++

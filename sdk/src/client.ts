@@ -1,3 +1,4 @@
+import type { Readable } from "node:stream";
 import { exec, resumeExecution, deleteExecution } from "./exec";
 import {
   readFile,
@@ -16,6 +17,8 @@ import {
   createCodeSandbox,
   deleteCodeSandbox,
   deleteCodeSandboxByName,
+  deleteCodeTaskOutputs,
+  downloadCodeTaskOutput,
   runCodeTask,
 } from "./code-tasks/code-sandboxes";
 import type {
@@ -131,11 +134,34 @@ export class SandboxClient {
 
   /**
    * Cancels a running task in a code sandbox. Its stream then ends with an
-   * `error` event with code `cancelled`. Fails with status 404 when the task
-   * is not running.
+   * `error` event with code `cancelled`. For a finished task, it removes the
+   * task's output files. Fails with status 404 when the sandbox has no task
+   * with this ID.
    */
   async cancelCodeTask(sandboxId: string, taskId: string): Promise<void> {
     return cancelCodeTask(this.http, sandboxId, taskId);
+  }
+
+  /**
+   * Downloads an output file of a finished task in a code sandbox. Resolves
+   * when the response starts, with the file content as it arrives. Fails with
+   * status 404 when the task has no such output file.
+   */
+  async downloadCodeTaskOutput(
+    sandboxId: string,
+    taskId: string,
+    path: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<Readable> {
+    return downloadCodeTaskOutput(this.http, sandboxId, taskId, path, options);
+  }
+
+  /**
+   * Deletes the output files of a task in a code sandbox, and cancels the task
+   * if it still runs. A 404 (no such task) is treated as success.
+   */
+  async deleteCodeTaskOutputs(sandboxId: string, taskId: string): Promise<void> {
+    return deleteCodeTaskOutputs(this.http, sandboxId, taskId);
   }
 
   // #endregion

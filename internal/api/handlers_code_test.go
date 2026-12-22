@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mixaill76/n8n-sandlock-service/internal/api/config"
 	"github.com/mixaill76/n8n-sandlock-service/internal/api/store"
 	"github.com/mixaill76/n8n-sandlock-service/internal/metrics"
 	runnerruntime "github.com/mixaill76/n8n-sandlock-service/internal/runner/runtime"
@@ -464,4 +465,75 @@ func assertOneSandboxForName(t *testing.T, responses []*httptest.ResponseRecorde
 		t.Fatalf("%d creates answered 201, want 1", created)
 	}
 	return id
+}
+
+func TestCreateCodeSandboxLimits(t *testing.T) {
+	limits := func(cfg *config.APIConfig) {
+		cfg.CodeMaxConcurrency = 4
+		cfg.CodeMaxMemoryMB = 512
+		cfg.CodeMaxIdleTimeout = 45500*time.Millisecond + 900*time.Microsecond
+	}
+	body := func(maxConcurrency, memoryMb, idleTimeoutMs string) string {
+		replaced := strings.Replace(codeCreateBody, `"maxConcurrency":2`, `"maxConcurrency":`+maxConcurrency, 1)
+		replaced = strings.Replace(replaced, `"memoryMb":1024`, `"memoryMb":`+memoryMb, 1)
+		return strings.Replace(replaced, `"idleTimeoutMs":30000`, `"idleTimeoutMs":`+idleTimeoutMs, 1)
+	}
+
+	for name, test := range map[string]struct {
+		body string
+		want string
+	}{
+		"maxConcurrency over the maximum": {body("5", "512", "45500"), "invalid maxConcurrency: must be at most 4"},
+		"memoryMb over the maximum":       {body("4", "513", "45500"), "invalid memoryMb: must be at most 512"},
+		"idleTimeoutMs over the maximum":  {body("4", "512", "45501"), "invalid idleTimeoutMs: must be at most 45500"},
+	} {
+		fake := &fakeSandboxControl{}
+		router, _, cfg := newIdleTestGateway(t, "admin-key", fake)
+		limits(cfg)
+		rr := postCreateCodeSandbox(t, router, "admin-key", test.body)
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), test.want) {
+			t.Errorf("%s: got %d body=%s, want %d %q", name, rr.Code, rr.Body.String(), http.StatusBadRequest, test.want)
+		}
+		if n := fake.creates(); n != 0 {
+			t.Errorf("%s: runner creates = %d, want 0", name, n)
+		}
+	}
+
+	router, _, cfg := newIdleTestGateway(t, "admin-key", &fakeSandboxControl{})
+	limits(cfg)
+	// The lanes and the memory are those of the request. The idle window is
+	// the one of the service.
+	want := codeSandboxLimits{MaxConcurrency: 4, MemoryMb: 512, IdleTimeoutMs: cfg.IdleStopAfter.Milliseconds()}
+	for _, wantCode := range []int{http.StatusCreated, http.StatusOK} {
+		rr := postCreateCodeSandbox(t, router, "admin-key", body("4", "512", "45500"))
+		if rr.Code != wantCode || decodeCodeSandbox(t, rr).Limits != want {
+			t.Fatalf("create at the maximums: got %d body=%s, want %d with limits %+v", rr.Code, rr.Body.String(), wantCode, want)
+		}
+	}
+}
+
+// A maximum applies when a sandbox is created. A maximum lowered later does
+// not refuse the current sandbox of a name.
+func TestCreateCodeSandboxKeepsSandboxAboveALoweredMaximum(t *testing.T) {
+	fake := &fakeSandboxControl{}
+	router, _, cfg := newIdleTestGateway(t, "admin-key", fake)
+
+	rr := postCreateCodeSandbox(t, router, "admin-key", codeCreateBody)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create: got %d body=%s, want %d", rr.Code, rr.Body.String(), http.StatusCreated)
+	}
+	id := decodeCodeSandbox(t, rr).ID
+	cfg.CodeMaxMemoryMB = 512
+
+	rr = postCreateCodeSandbox(t, router, "admin-key", codeCreateBody)
+	if rr.Code != http.StatusOK || decodeCodeSandbox(t, rr).ID != id {
+		t.Fatalf("repeated create: got %d body=%s, want %d with id %s", rr.Code, rr.Body.String(), http.StatusOK, id)
+	}
+	rr = postCreateCodeSandbox(t, router, "admin-key", strings.Replace(codeCreateBody, `"scope-1"`, `"scope-2"`, 1))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("create of another name: got %d body=%s, want %d", rr.Code, rr.Body.String(), http.StatusBadRequest)
+	}
+	if n := fake.creates(); n != 1 {
+		t.Fatalf("runner creates = %d, want 1", n)
+	}
 }

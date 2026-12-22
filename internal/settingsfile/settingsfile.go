@@ -65,17 +65,21 @@ var keysByPath = map[string]key{
 	"daemon.log_level":            single("SANDBOX_DAEMON_LOG_LEVEL"),
 
 	"code.max_memory_mb":      single("SANDBOX_RUNNER_CODE_MAX_MEMORY_MB"),
+	"code.max_concurrency":    single("SANDBOX_API_CODE_MAX_CONCURRENCY"),
+	"code.max_idle_timeout":   single("SANDBOX_API_CODE_MAX_IDLE_TIMEOUT"),
 	"code.cpu_percent":        single("SANDBOX_RUNNER_CODE_CPU_PERCENT"),
 	"code.memory_overhead_mb": single("SANDBOX_SANDLOCK_CODE_MEMORY_OVERHEAD_MB"),
 	"code.daemon_path":        single("SANDBOX_SANDLOCK_CODE_DAEMON_PATH"),
 	"code.runtime_dir":        single("SANDBOX_SANDLOCK_CODE_RUNTIME_DIR"),
 
-	"code.daemon.max_task_timeout":   single("CODE_DAEMON_MAX_TASK_TIMEOUT"),
-	"code.daemon.max_input_bytes":    single("CODE_DAEMON_MAX_INPUT_BYTES"),
-	"code.daemon.max_output_bytes":   single("CODE_DAEMON_MAX_OUTPUT_BYTES"),
-	"code.daemon.max_files":          single("CODE_DAEMON_MAX_FILES"),
-	"code.daemon.runtime_log_writes": single("CODE_DAEMON_RUNTIME_LOG_WRITES"),
-	"code.daemon.log_level":          single("CODE_DAEMON_LOG_LEVEL"),
+	"code.daemon.max_task_timeout":          single("CODE_DAEMON_MAX_TASK_TIMEOUT"),
+	"code.daemon.max_input_bytes":           single("CODE_DAEMON_MAX_INPUT_BYTES"),
+	"code.daemon.max_output_bytes":          single("CODE_DAEMON_MAX_OUTPUT_BYTES"),
+	"code.daemon.max_files":                 single("CODE_DAEMON_MAX_FILES"),
+	"code.daemon.output_ttl":                single("CODE_DAEMON_OUTPUT_TTL"),
+	"code.daemon.max_retained_output_bytes": single("CODE_DAEMON_MAX_RETAINED_OUTPUT_BYTES"),
+	"code.daemon.runtime_log_writes":        single("CODE_DAEMON_RUNTIME_LOG_WRITES"),
+	"code.daemon.log_level":                 single("CODE_DAEMON_LOG_LEVEL"),
 }
 
 // value is the value that the file gives to one variable.
