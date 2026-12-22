@@ -18,6 +18,9 @@ type ExecConfig struct {
 	Home string
 	// RewriteCommandHome also maps the contract home in command text.
 	RewriteCommandHome bool
+	// RewriteOutputHome maps the real home in the output of commands to the
+	// contract home.
+	RewriteOutputHome bool
 	// Token, when set, must start each connection to the daemon. Read from
 	// SANDBOX_DAEMON_TOKEN.
 	Token string
@@ -29,11 +32,13 @@ func DefaultExecConfig() ExecConfig {
 		MaxEventBytes:      defaultMaxEventBytes,
 		RetainPeriod:       defaultExecRetainPeriod,
 		RewriteCommandHome: true,
+		RewriteOutputHome:  true,
 	}
 }
 
 // LoadExecConfig reads SANDBOX_EXEC_MAX_EVENT_BYTES, SANDBOX_EXEC_RETAIN,
-// SANDBOX_DAEMON_HOME and SANDBOX_DAEMON_REWRITE_COMMAND_HOME.
+// SANDBOX_DAEMON_HOME, SANDBOX_DAEMON_REWRITE_COMMAND_HOME and
+// SANDBOX_DAEMON_REWRITE_OUTPUT_HOME.
 func LoadExecConfig() (ExecConfig, error) {
 	cfg := DefaultExecConfig()
 	if err := envvar.PositiveInt("SANDBOX_EXEC_MAX_EVENT_BYTES", &cfg.MaxEventBytes); err != nil {
@@ -46,6 +51,9 @@ func LoadExecConfig() (ExecConfig, error) {
 	// Read with os.Getenv: the token is used as it is, with no trimming.
 	cfg.Token = os.Getenv("SANDBOX_DAEMON_TOKEN")
 	if err := envvar.Bool("SANDBOX_DAEMON_REWRITE_COMMAND_HOME", &cfg.RewriteCommandHome); err != nil {
+		return ExecConfig{}, err
+	}
+	if err := envvar.Bool("SANDBOX_DAEMON_REWRITE_OUTPUT_HOME", &cfg.RewriteOutputHome); err != nil {
 		return ExecConfig{}, err
 	}
 	return cfg, nil

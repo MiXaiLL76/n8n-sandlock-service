@@ -32,11 +32,14 @@ type homeConfig struct {
 	realHome string
 	// rewriteCommands also maps ContractHome in command text.
 	rewriteCommands bool
+	// rewriteOutput maps the real home in the output of commands back to
+	// ContractHome.
+	rewriteOutput bool
 }
 
 // SetHome makes realHome the home directory of the sandbox. An empty realHome
 // or ContractHome removes the mapping.
-func SetHome(realHome string, rewriteCommands bool) error {
+func SetHome(realHome string, rewriteCommands, rewriteOutput bool) error {
 	if realHome == "" || realHome == ContractHome {
 		homeMapping.Store(nil)
 		return nil
@@ -50,7 +53,7 @@ func SetHome(realHome string, rewriteCommands bool) error {
 			return fmt.Errorf("%w: %q", errHomeUnsafeCharacter, realHome)
 		}
 	}
-	homeMapping.Store(&homeConfig{realHome: realHome, rewriteCommands: rewriteCommands})
+	homeMapping.Store(&homeConfig{realHome: realHome, rewriteCommands: rewriteCommands, rewriteOutput: rewriteOutput})
 	return nil
 }
 
@@ -101,28 +104,52 @@ func defaultListDirectory() string {
 
 // toContractText replaces the real home in text with ContractHome, so the
 // message of an error names the path of the request. A longer path that only
-// starts like the real home stays as it is.
+// starts like the real home, or that has the real home in its middle, stays
+// as it is.
 func toContractText(text string) string {
 	mapping := homeMapping.Load()
-	if mapping == nil || !strings.Contains(text, mapping.realHome) {
+	if mapping == nil {
+		return text
+	}
+	return realHomeToContract(text, mapping.realHome)
+}
+
+func realHomeToContract(text, realHome string) string {
+	if !strings.Contains(text, realHome) {
 		return text
 	}
 	var builder strings.Builder
-	for {
-		index := strings.Index(text, mapping.realHome)
+	builder.Grow(len(text))
+	for position := 0; position < len(text); {
+		index := strings.Index(text[position:], realHome)
 		if index < 0 {
-			builder.WriteString(text)
-			return builder.String()
+			builder.WriteString(text[position:])
+			break
 		}
-		end := index + len(mapping.realHome)
-		builder.WriteString(text[:index])
-		if end == len(text) || !isPathNameRune(rune(text[end])) {
+		start := position + index
+		end := start + len(realHome)
+		builder.WriteString(text[position:start])
+		before := start == 0 || !continuesPath(text[start-1])
+		after := end == len(text) || !isPathNameRune(rune(text[end]))
+		if before && after {
 			builder.WriteString(ContractHome)
 		} else {
-			builder.WriteString(mapping.realHome)
+			builder.WriteString(realHome)
 		}
-		text = text[end:]
+		position = end
 	}
+	return builder.String()
+}
+
+// rewriteOutput maps the real home in the output of a command to ContractHome,
+// if the mapping asks for it. A client that reads its home from the output,
+// as n8n does with "echo $HOME", then gets the path that requests use.
+func rewriteOutput(text string) string {
+	mapping := homeMapping.Load()
+	if mapping == nil || !mapping.rewriteOutput {
+		return text
+	}
+	return realHomeToContract(text, mapping.realHome)
 }
 
 // rewriteCommand maps ContractHome in the text of a command, if the mapping

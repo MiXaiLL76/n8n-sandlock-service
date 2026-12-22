@@ -190,14 +190,15 @@ test.describe('Isolation between sandboxes and from the service', () => {
       expect(swap, 'the sandbox owns its run directory, so the swap itself works').toHaveSucceeded();
 
       const responses = await Promise.all(
-        Array.from({ length: 8 }, () => postExec(attacker, 'touch "$HOME/swapped"; sleep 1; echo "$HOME"')),
+        Array.from({ length: 8 }, () => postExec(attacker, 'touch "$HOME/swapped"; sleep 1; basename "$(dirname "$HOME")"')),
       );
       let refused = 0;
       for (const response of responses) {
         const body = await response.text();
         if (response.status === 200) {
-          expect(body, 'a request that was served ran in another sandbox').toContain(realHome(attacker));
-          expect(body).not.toContain(realHome(b));
+          // The output shows the home as /home/user, so the command prints the ID.
+          expect(body, 'a request that was served ran in another sandbox').toContain(attacker);
+          expect(body).not.toContain(b);
         } else {
           expect(response.status, body).toBeGreaterThanOrEqual(500);
           refused++;

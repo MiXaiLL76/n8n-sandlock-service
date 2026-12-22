@@ -471,9 +471,12 @@ export const DATA_DIR = process.env.E2E_DATA_DIR || '/var/lib/sandbox';
 export const sandboxDir = (id: string) => `${DATA_DIR}/sandboxes/${id}`;
 
 /**
- * The real home of a sandbox. A request can name /home/user, but the output
- * of a command shows this path.
+ * The home of a sandbox in requests and in the output of commands. The service
+ * maps it to the real home, and maps the real home back in the output.
  */
+export const CONTRACT_HOME = '/home/user';
+
+/** The real home of a sandbox. A command can name it, and a file holds it. */
 export const realHome = (id: string) => `${sandboxDir(id)}/home`;
 
 // --- The container of the service ------------------------------------------

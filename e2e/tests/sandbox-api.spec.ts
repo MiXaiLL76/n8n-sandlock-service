@@ -15,6 +15,7 @@ import {
   ensureTenantAuth,
   adminClient,
   expectParallelCreatesStopAtQuota,
+  CONTRACT_HOME,
   realHome,
 } from './helpers';
 import { SandboxServiceError } from '@n8n/sandbox-client';
@@ -234,18 +235,24 @@ test.describe('Exec', () => {
   });
 
   // /home/user in a request is the real home of the sandbox, and the output
-  // of a command shows the real path.
+  // of a command shows /home/user again.
   test('working directory below /home/user is the real home', async () => {
     const result = await exec(sandboxId, 'pwd', { workdir: '/home/user/workspace' });
     expect(result).toHaveSucceeded();
-    expect(result.stdout.trim()).toBe(`${realHome(sandboxId)}/workspace`);
+    expect(result.stdout.trim()).toBe(`${CONTRACT_HOME}/workspace`);
   });
 
   test('~, $HOME and /home/user name the same directory', async () => {
     const result = await exec(sandboxId, 'echo ~; echo $HOME; cd /home/user && pwd');
     expect(result).toHaveSucceeded();
-    const home = realHome(sandboxId);
-    expect(result.stdout.trim().split('\n')).toEqual([home, home, home]);
+    expect(result.stdout.trim().split('\n')).toEqual([CONTRACT_HOME, CONTRACT_HOME, CONTRACT_HOME]);
+
+    // A file that a command writes holds the real path.
+    const real = await exec(sandboxId, 'pwd > where.txt && test "$(cat where.txt)" = "$HOME" && grep -c /sandboxes/ where.txt', {
+      workdir: '/home/user',
+    });
+    expect(real).toHaveSucceeded();
+    expect(real.stdout.trim()).toBe('1');
   });
 
   test('pipe commands via shell', async () => {
@@ -261,7 +268,7 @@ test.describe('Exec', () => {
       timeoutMs: 10_000,
       retryWindowMs: 12_000,
     });
-    expect(result.stdout.trim()).toBe(`${realHome(sandboxId)}/`);
+    expect(result.stdout.trim()).toBe(`${CONTRACT_HOME}/`);
     expect(result).toHaveSucceeded();
   });
 

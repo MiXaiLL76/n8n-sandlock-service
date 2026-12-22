@@ -6,7 +6,7 @@ const testRealHome = "/var/lib/sandbox/sandboxes/0a1b/home"
 
 func useHome(t *testing.T, realHome string, rewriteCommands bool) {
 	t.Helper()
-	if err := SetHome(realHome, rewriteCommands); err != nil {
+	if err := SetHome(realHome, rewriteCommands, true); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { homeMapping.Store(nil) })
@@ -14,7 +14,7 @@ func useHome(t *testing.T, realHome string, rewriteCommands bool) {
 
 func TestSetHomeRejectsUnsafeHome(t *testing.T) {
 	for _, home := range []string{"relative/home", "/data/../home", "/data/home/", "/data/my home", "/data/$HOME", "/data/a;b"} {
-		if err := SetHome(home, true); err == nil {
+		if err := SetHome(home, true, true); err == nil {
 			t.Errorf("SetHome(%q) gave no error", home)
 		}
 	}
@@ -26,7 +26,7 @@ func TestSetHomeRejectsUnsafeHome(t *testing.T) {
 func TestSetHomeContractHomeRemovesMapping(t *testing.T) {
 	useHome(t, testRealHome, true)
 	for _, home := range []string{"", ContractHome} {
-		if err := SetHome(home, true); err != nil {
+		if err := SetHome(home, true, true); err != nil {
 			t.Fatal(err)
 		}
 		if got := homeDirectory(); got != ContractHome {
@@ -164,5 +164,39 @@ func TestContractHomeBelow(t *testing.T) {
 	}
 	if got := defaultListDirectory(); got != ContractHome {
 		t.Errorf("the list default is %q", got)
+	}
+}
+
+func TestRewriteOutput(t *testing.T) {
+	if got := rewriteOutput(testRealHome + "\n"); got != testRealHome+"\n" {
+		t.Errorf("without a mapping: %q", got)
+	}
+	useHome(t, testRealHome, true)
+	for text, want := range map[string]string{
+		testRealHome + "\n":                    "/home/user\n",
+		testRealHome + "/workspace\n":          "/home/user/workspace\n",
+		"prefix=" + testRealHome + "/.npm\n":   "prefix=/home/user/.npm\n",
+		testRealHome + ":" + testRealHome:      "/home/user:/home/user",
+		testRealHome + "2/workspace\n":         testRealHome + "2/workspace\n",
+		"/mnt" + testRealHome + "/a\n":         "/mnt" + testRealHome + "/a\n",
+		"/var/lib/sandbox/sandboxes/ffff/home": "/var/lib/sandbox/sandboxes/ffff/home",
+		"plain\n":                              "plain\n",
+	} {
+		if got := rewriteOutput(text); got != want {
+			t.Errorf("rewriteOutput(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
+
+func TestRewriteOutputCanBeOff(t *testing.T) {
+	if err := SetHome(testRealHome, true, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { homeMapping.Store(nil) })
+	if got := rewriteOutput(testRealHome + "\n"); got != testRealHome+"\n" {
+		t.Errorf("output was rewritten: %q", got)
+	}
+	if got := toContractText("open " + testRealHome + "/a"); got != "open /home/user/a" {
+		t.Errorf("error text = %q", got)
 	}
 }

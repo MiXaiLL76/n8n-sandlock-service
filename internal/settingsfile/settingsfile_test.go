@@ -18,6 +18,7 @@ files:
     - /opt/models
     - " /opt/data "
   rewrite_command_home: false
+  rewrite_output_home: false
 network:
   deny:
     - "10.1.0.0/16:80,443"
@@ -34,6 +35,7 @@ code:
 		"SANDBOX_RUNNER_DEFAULT_MEMORY_MB":      "4096",
 		"SANDBOX_SANDLOCK_READABLE_PATHS":       "/opt/models,/opt/data",
 		"SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME": "false",
+		"SANDBOX_SANDLOCK_REWRITE_OUTPUT_HOME":  "false",
 		"SANDBOX_SANDLOCK_NET_DENY":             "10.1.0.0/16:80,443;udp://*:443",
 		"SANDBOX_RUNNER_CODE_CPU_PERCENT":       "50",
 		"CODE_DAEMON_MAX_TASK_TIMEOUT":          "5m",

@@ -52,6 +52,7 @@ var keysByPath = map[string]key{
 	"files.shared_dir":           single("SANDBOX_SANDLOCK_SHARED_DIR"),
 	"files.readable_paths":       list("SANDBOX_SANDLOCK_READABLE_PATHS", ","),
 	"files.rewrite_command_home": single("SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME"),
+	"files.rewrite_output_home":  single("SANDBOX_SANDLOCK_REWRITE_OUTPUT_HOME"),
 
 	"network.deny_private":  single("SANDBOX_SANDLOCK_NET_DENY_PRIVATE"),
 	"network.deny_loopback": single("SANDBOX_SANDLOCK_NET_DENY_LOOPBACK"),

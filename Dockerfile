@@ -134,14 +134,21 @@ RUN mkdir -p workspace/src workspace/chunks workspace/node-types
 # sandbox-workspace/.npmrc only governs how the lock file is resolved; drop it
 # so it does not apply to npm installs run inside the sandbox.
 COPY --chown=1000:1000 sandbox-workspace/ workspace/
-# An isolated deployment has no registry for a sandbox, and the n8n client runs
-# npm install on the first use. Preinstall the @n8n/workflow-sdk version of the
-# n8n instance, so that install changes nothing.
+# The n8n client runs npm install in a sandbox on the first use. Preinstall
+# the package versions that the n8n instance asks for, so that npm downloads
+# less (docs/connect-n8n.md). An empty version keeps
+# the version of sandbox-workspace/package.json.
 ARG N8N_WORKFLOW_SDK_VERSION=
+ARG N8N_TSX_VERSION=
+ARG N8N_TYPESCRIPT_VERSION=
 RUN cd workspace \
-    && if [ -n "${N8N_WORKFLOW_SDK_VERSION}" ]; then \
+    && set -- \
+    && if [ -n "${N8N_WORKFLOW_SDK_VERSION}" ]; then set -- "$@" "@n8n/workflow-sdk@${N8N_WORKFLOW_SDK_VERSION}"; fi \
+    && if [ -n "${N8N_TSX_VERSION}" ]; then set -- "$@" "tsx@${N8N_TSX_VERSION}"; fi \
+    && if [ -n "${N8N_TYPESCRIPT_VERSION}" ]; then set -- "$@" "typescript@${N8N_TYPESCRIPT_VERSION}"; fi \
+    && if [ "$#" -gt 0 ]; then \
          npm install --save-exact --ignore-scripts --no-audit --no-fund \
-           "@n8n/workflow-sdk@${N8N_WORKFLOW_SDK_VERSION}" --cache /tmp/npm-cache; \
+           "$@" --cache /tmp/npm-cache; \
        else \
          npm ci --ignore-scripts --cache /tmp/npm-cache; \
        fi \

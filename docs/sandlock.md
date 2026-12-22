@@ -73,10 +73,11 @@ The API documents `/home/user` as the home of a sandbox. The real home is `<data
 | `workdir` of an execution | Yes |
 | Values in `env` of an execution | Yes |
 | The text of a command | Yes, unless `SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME=false` |
-| The output of a command | No: `pwd` prints the real path |
+| The output of a command (`stdout`, `stderr`) | Yes, the other way: the real home becomes `/home/user`, so `pwd` and `echo $HOME` print `/home/user`. Off with `SANDBOX_SANDLOCK_REWRITE_OUTPUT_HOME=false` |
+| A file that a command writes | No: it holds the real path. `cat` of that file prints `/home/user`, so do not write the output back as the file |
 | A path that a program builds itself | No: use `$HOME` or `~` |
 
-In command text, `/home/user` is mapped where it is a full path prefix. `/home/username` and `/mnt/home/user` stay as they are.
+In command text, `/home/user` is mapped where it is a full path prefix. `/home/username` and `/mnt/home/user` stay as they are. In the output, a path at the 64 KiB limit of one output event can be left as it is or mapped by mistake.
 
 `HOME` and `PATH` of a command use the real home. The virtual environment is at `$HOME/venv` and the npm prefix is `$HOME/.npm-global`.
 
@@ -84,7 +85,7 @@ The mapping is for compatibility. It is not a security boundary: Landlock keeps 
 
 ### The home template
 
-The image holds the template at `/opt/sandbox/template`: a Python virtual environment, and `workspace` with the packages of `sandbox-workspace/`. Build with `N8N_WORKFLOW_SDK_VERSION=<version>` to pin `@n8n/workflow-sdk` to the version of the n8n instance; its first `npm install` in a sandbox then needs no network. On create the runtime copies it with `cp -a --reflink=auto`, replaces the template path in the scripts of the virtual environment, and writes `.npmrc`.
+The image holds the template at `/opt/sandbox/template`: a Python virtual environment, and `workspace` with the packages of `sandbox-workspace/`. Build with `N8N_WORKFLOW_SDK_VERSION`, `N8N_TSX_VERSION` and `N8N_TYPESCRIPT_VERSION` to pin `@n8n/workflow-sdk`, `tsx` and `typescript` to the versions that the n8n instance asks for ([connect-n8n.md](connect-n8n.md#package-versions-in-the-image)), so that npm in a sandbox downloads less. The `npm install` of n8n is in [connect-n8n.md](connect-n8n.md#the-npm-install-of-n8n). On create the runtime copies it with `cp -a --reflink=auto`, replaces the template path in the scripts of the virtual environment, and writes `.npmrc`.
 
 ## Code sandboxes
 
@@ -164,6 +165,7 @@ The variables of the upstream API (`SANDBOX_API_*`) keep their meaning, except t
 | `SANDBOX_SANDLOCK_SHARED_DIR` | `/shared` | A directory every sandbox can read, at the same path. Empty for none. A directory that does not exist is left out. |
 | `SANDBOX_SANDLOCK_READABLE_PATHS` | empty | More read-only paths for every sandbox, comma-separated. |
 | `SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME` | `true` | Map `/home/user` in command text. |
+| `SANDBOX_SANDLOCK_REWRITE_OUTPUT_HOME` | `true` | Map the real home in the output of commands to `/home/user`. n8n reads the home of a sandbox from the output of `echo $HOME`. |
 | `SANDBOX_API_CODE_SANDBOXES_ENABLED`, `SANDBOX_RUNNER_CODE_SANDBOXES_ENABLED` | `true` in the image | Serve the code sandbox routes and create code sandboxes. Set the two to the same value. |
 | `SANDBOX_RUNNER_CODE_MAX_MEMORY_MB` | `1024` | The largest `memoryMb` a create can ask for. |
 | `SANDBOX_API_CODE_MAX_CONCURRENCY`, `SANDBOX_API_CODE_MAX_IDLE_TIMEOUT` | `32`, `1h` | The largest `maxConcurrency` and `idleTimeoutMs` a create can ask for. |
@@ -197,6 +199,7 @@ Each key stands for a variable and has its rules. A variable that the environmen
 | `files.shared_dir` | `SANDBOX_SANDLOCK_SHARED_DIR` |
 | `files.readable_paths` (list) | `SANDBOX_SANDLOCK_READABLE_PATHS` |
 | `files.rewrite_command_home` | `SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME` |
+| `files.rewrite_output_home` | `SANDBOX_SANDLOCK_REWRITE_OUTPUT_HOME` |
 | `network.deny_private` | `SANDBOX_SANDLOCK_NET_DENY_PRIVATE` |
 | `network.deny_loopback` | `SANDBOX_SANDLOCK_NET_DENY_LOOPBACK` |
 | `network.deny_exempt` (list) | `SANDBOX_SANDLOCK_NET_DENY_EXEMPT` |

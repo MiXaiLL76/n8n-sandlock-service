@@ -178,3 +178,21 @@ func TestHandleExecEndsUnterminatedLineOnChunkBoundaryWithNewline(t *testing.T) 
 		t.Fatalf("expected %d bytes ending in a newline, got %d", len(line)+1, len(stdout))
 	}
 }
+
+func TestHandleExecMapsHomeInOutput(t *testing.T) {
+	home := t.TempDir()
+	useHome(t, home, true)
+
+	var stdout strings.Builder
+	err := HandleExec(context.Background(), "echo $HOME; cd /home/user && pwd", nil, "", func(resp Response) {
+		if resp.Type == ResponseTypeStdout {
+			stdout.WriteString(resp.Data)
+		}
+	})
+	if err != nil {
+		t.Fatalf("HandleExec() error = %v", err)
+	}
+	if got := stdout.String(); got != "/home/user\n/home/user\n" {
+		t.Errorf("stdout = %q", got)
+	}
+}

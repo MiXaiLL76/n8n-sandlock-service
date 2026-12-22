@@ -70,6 +70,10 @@ type Config struct {
 	// RewriteCommandHome maps /home/user in command text to the real home.
 	// Parsed from SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME (default true).
 	RewriteCommandHome bool
+	// RewriteOutputHome maps the real home in the output of commands to
+	// /home/user. Parsed from SANDBOX_SANDLOCK_REWRITE_OUTPUT_HOME (default
+	// true).
+	RewriteOutputHome bool
 
 	// CodeDaemonPath is the code daemon binary. Code sandboxes must be able
 	// to read it. Parsed from SANDBOX_SANDLOCK_CODE_DAEMON_PATH.
@@ -106,6 +110,7 @@ func LoadConfig(dataDir string, capacityTotal int32) (Config, error) {
 		TemplateDir:          defaultTemplateDir,
 		DaemonPath:           defaultDaemonPath,
 		RewriteCommandHome:   true,
+		RewriteOutputHome:    true,
 		CodeDaemonPath:       defaultCodeDaemonPath,
 		CodeRuntimeDir:       defaultCodeRuntimeDir,
 		CodeMemoryOverheadMB: defaultCodeMemoryOverheadMB,
@@ -131,6 +136,9 @@ func LoadConfig(dataDir string, capacityTotal int32) (Config, error) {
 		return Config{}, err
 	}
 	if err := envvar.Bool("SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME", &cfg.RewriteCommandHome); err != nil {
+		return Config{}, err
+	}
+	if err := envvar.Bool("SANDBOX_SANDLOCK_REWRITE_OUTPUT_HOME", &cfg.RewriteOutputHome); err != nil {
 		return Config{}, err
 	}
 	if err := envvar.Bool("SANDBOX_SANDLOCK_NET_DENY_PRIVATE", &cfg.Network.DenyPrivate); err != nil {
