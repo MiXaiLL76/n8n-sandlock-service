@@ -178,6 +178,7 @@ func TestRewriteOutput(t *testing.T) {
 		"prefix=" + testRealHome + "/.npm\n":   "prefix=/home/user/.npm\n",
 		testRealHome + ":" + testRealHome:      "/home/user:/home/user",
 		testRealHome + "2/workspace\n":         testRealHome + "2/workspace\n",
+		"/mnt" + testRealHome + "/a\n":         "/mnt" + testRealHome + "/a\n",
 		"/var/lib/sandbox/sandboxes/ffff/home": "/var/lib/sandbox/sandboxes/ffff/home",
 		"plain\n":                              "plain\n",
 	} {

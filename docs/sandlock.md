@@ -74,10 +74,10 @@ The API documents `/home/user` as the home of a sandbox. The real home is `<data
 | Values in `env` of an execution | Yes |
 | The text of a command | Yes, unless `SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME=false` |
 | The output of a command (`stdout`, `stderr`) | Yes, the other way: the real home becomes `/home/user`, so `pwd` and `echo $HOME` print `/home/user`. Off with `SANDBOX_SANDLOCK_REWRITE_OUTPUT_HOME=false` |
-| A file that a command writes | No: it holds the real path |
+| A file that a command writes | No: it holds the real path. `cat` of that file prints `/home/user`, so do not write the output back as the file |
 | A path that a program builds itself | No: use `$HOME` or `~` |
 
-In command text, `/home/user` is mapped where it is a full path prefix. `/home/username` and `/mnt/home/user` stay as they are. In the output, a path is not mapped when it is cut by the 64 KiB limit of one output event.
+In command text, `/home/user` is mapped where it is a full path prefix. `/home/username` and `/mnt/home/user` stay as they are. In the output, a path at the 64 KiB limit of one output event can be left as it is or mapped by mistake.
 
 `HOME` and `PATH` of a command use the real home. The virtual environment is at `$HOME/venv` and the npm prefix is `$HOME/.npm-global`.
 
