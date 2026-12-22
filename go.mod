@@ -4,8 +4,9 @@ go 1.27.4
 
 require (
 	github.com/google/uuid v1.6.0
-	github.com/multikernel/sandlock/go v0.9.0
+	github.com/multikernel/sandlock/go v0.9.3
 	github.com/prometheus/client_golang v1.25.0
+	go.yaml.in/yaml/v3 v3.0.5
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.63.0

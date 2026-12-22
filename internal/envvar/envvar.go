@@ -1,7 +1,8 @@
 // Package envvar reads configuration from environment variables. Values are
 // trimmed of surrounding whitespace, an unset or blank variable leaves the
 // destination at its default, and a value that does not parse is an error
-// that names the variable.
+// that names the variable. A fallback can give the variables that the
+// environment does not set.
 package envvar
 
 import (
@@ -22,7 +23,30 @@ type Integer interface {
 
 // Get returns the trimmed value of the variable, or "" when it is unset.
 func Get(name string) string {
-	return strings.TrimSpace(os.Getenv(name))
+	value, _ := lookup(name)
+	return value
+}
+
+// Fallback gives the value of a variable that the environment does not set,
+// and the place the value comes from, for error messages.
+type Fallback func(name string) (value, origin string)
+
+var fallback Fallback
+
+// UseFallback sets the source of the variables that the environment does not
+// set. Call it before the first read, from one goroutine.
+func UseFallback(source Fallback) {
+	fallback = source
+}
+
+// lookup returns the trimmed value of the variable. origin is not empty when
+// the value comes from the fallback.
+func lookup(name string) (value, origin string) {
+	if value = strings.TrimSpace(os.Getenv(name)); value != "" || fallback == nil {
+		return value, ""
+	}
+	value, origin = fallback(name)
+	return strings.TrimSpace(value), origin
 }
 
 // String sets dst to the trimmed value when the variable is set.
@@ -70,12 +94,15 @@ func DurationBetween(name string, dst *time.Duration, lo, hi time.Duration) erro
 }
 
 func read[T any](name string, dst *T, parse func(string) (T, error), valid func(T) bool, want string) error {
-	v := Get(name)
+	v, origin := lookup(name)
 	if v == "" {
 		return nil
 	}
 	parsed, err := parse(v)
 	if err != nil || !valid(parsed) {
+		if origin != "" {
+			return fmt.Errorf("%w: %s (%s) must be %s, got %q", errInvalidValue, origin, name, want, v)
+		}
 		return fmt.Errorf("%w: %s must be %s, got %q", errInvalidValue, name, want, v)
 	}
 	*dst = parsed

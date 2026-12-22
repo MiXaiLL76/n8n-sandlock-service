@@ -115,6 +115,34 @@ func TestBadValueLeavesDestination(t *testing.T) {
 	}
 }
 
+func TestFallbackGivesUnsetVariables(t *testing.T) {
+	UseFallback(func(variable string) (value, origin string) {
+		if variable != name {
+			return "", ""
+		}
+		return " 12 ", "limits.value in file.yaml"
+	})
+	t.Cleanup(func() { UseFallback(nil) })
+
+	t.Setenv(name, "")
+	if got := Get(name); got != "12" {
+		t.Fatalf("Get = %q, want the fallback value", got)
+	}
+	if got := Get(name + "_OTHER"); got != "" {
+		t.Fatalf("Get of a variable with no fallback = %q", got)
+	}
+	n := 3
+	err := IntBetween(name, &n, 0, 5)
+	if err == nil || !strings.Contains(err.Error(), "limits.value in file.yaml ("+name+") must be") {
+		t.Fatalf("error %v does not name the origin and the variable", err)
+	}
+
+	t.Setenv(name, "4")
+	if err := IntBetween(name, &n, 0, 5); err != nil || n != 4 {
+		t.Fatalf("the environment did not win: n = %d, error %v", n, err)
+	}
+}
+
 func TestIntBetweenBounds(t *testing.T) {
 	for _, v := range []string{"0", "2147483647"} {
 		t.Setenv(name, v)

@@ -1,0 +1,83 @@
+# Settings of the sandboxes. Copy this file to sandlock.yaml in this directory.
+# compose.yaml mounts the directory at /etc/sandbox, and the service reads
+# /etc/sandbox/sandlock.yaml at startup.
+#
+# Each key stands for an environment variable (docs/sandlock.md). A variable
+# that is set wins over this file. A key that is left out keeps its default.
+# The values below are the defaults.
+
+# Limits of one sandbox.
+limits:
+  # Megabytes. Counts the memory that processes reserve. Node does not start
+  # with 512, and "npx tsx" needs about 3072.
+  memory_mb: 2048
+  # Percentage of one core. Above 100, the sandbox is pinned to that many cores.
+  cpu_percent: 100
+  # Processes at one time.
+  pids_max: 256
+  # Sandboxes that the service keeps, running and stopped. 0 is no limit.
+  capacity_total: 1000
+
+# What a sandbox can read. It can write only its own directories.
+files:
+  # Copied into the home of each new sandbox.
+  template_dir: /opt/sandbox/template
+  daemon_path: /usr/local/bin/sandbox-daemon
+  # A directory that every sandbox can read, at the same path.
+  shared_dir: /shared
+  # More read-only paths for every sandbox.
+  readable_paths: []
+  #  - /opt/models
+  # Map /home/user in command text to the real home.
+  rewrite_command_home: true
+
+# Rules for sandboxes with public egress. A sandbox with egress "none" has no
+# network.
+network:
+  # Deny the private and special ranges (10.0.0.0/8, 169.254.0.0/16 and more).
+  deny_private: true
+  # Deny loopback.
+  deny_loopback: true
+  # IP addresses and CIDR ranges that stay reachable in the denied ranges,
+  # for example a proxy.
+  deny_exempt: []
+  #  - 10.0.0.5
+  # More deny rules: IP, CIDR or *, with optional :ports and an optional
+  # tcp:// or udp:// scheme. No host names.
+  deny: []
+  #  - 203.0.113.0/24
+  #  - "udp://*:443"
+  # TCP ports a sandbox can listen on: ports, ranges or "*".
+  allow_bind: []
+  #  - 3000-3010
+
+# Settings that the service gives to the daemon of each sandbox.
+daemon:
+  # Bytes of event history for each execution (16 MiB).
+  exec_max_event_bytes: 16777216
+  # How long a completed execution is kept.
+  exec_retain: 10m
+  log_level: info
+
+# Code sandboxes (the n8n Code node). The variables
+# SANDBOX_API_CODE_SANDBOXES_ENABLED and SANDBOX_RUNNER_CODE_SANDBOXES_ENABLED
+# turn them on and off.
+code:
+  # Largest memoryMb a create can ask for.
+  max_memory_mb: 1024
+  # Added to memoryMb for the code daemon and the runtime.
+  memory_overhead_mb: 1024
+  cpu_percent: 100
+  daemon_path: /usr/local/bin/code-daemon
+  runtime_dir: /opt/sandbox/code-runtime
+  # Settings that the service gives to each code daemon.
+  daemon:
+    # Largest execution timeout of a task (up to 15m).
+    max_task_timeout: 1m
+    # Total bytes of the input files, and of the output files, of a task (64 MiB).
+    max_input_bytes: 67108864
+    max_output_bytes: 67108864
+    # Most input files, and most output files, of a task.
+    max_files: 256
+    runtime_log_writes: 16
+    log_level: info

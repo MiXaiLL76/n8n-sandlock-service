@@ -10,6 +10,7 @@ scripts/smoke-sandbox.*.env
 sandlock.zip
 shared/
 .env
+config/sandlock.yaml
 
 # Zensical output.
 /site/

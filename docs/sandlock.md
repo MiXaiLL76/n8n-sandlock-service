@@ -179,6 +179,45 @@ The variables of the upstream API (`SANDBOX_API_*`) keep their meaning, except t
 
 The data dir must be short enough for a Unix socket path: `<data>/sandboxes/<id>/run/daemon.sock` can have 107 bytes. It can contain only letters, digits and the characters `/ . _ -`. No readable path can contain it or be in it.
 
+### Settings file
+
+The settings of the sandboxes can also go into a YAML file. The service reads `/etc/sandbox/sandlock.yaml` when that file exists. `SANDBOX_SANDLOCK_CONFIG_FILE` names another file, which must exist. With `compose.yaml`, copy `config/sandlock.example.yaml` to `config/sandlock.yaml`: the directory `config` is mounted at `/etc/sandbox`, and `SANDBOX_CONFIG_DIR` in `.env` names another directory.
+
+Each key stands for a variable and has its rules. A variable that the environment sets wins over the file. An empty variable counts as unset, so it does not clear a value of the file. A key with no value and an empty list count as unset. The file holds one YAML document. An unknown key, or a value that does not parse, stops the service at startup. The service reads the file at startup only.
+
+| Key | Variable |
+| --- | --- |
+| `limits.memory_mb` | `SANDBOX_RUNNER_DEFAULT_MEMORY_MB` |
+| `limits.cpu_percent` | `SANDBOX_RUNNER_DEFAULT_CPU_PERCENT` |
+| `limits.pids_max` | `SANDBOX_RUNNER_DEFAULT_PIDS_MAX` |
+| `limits.capacity_total` | `SANDBOX_RUNNER_CAPACITY_TOTAL` |
+| `files.template_dir` | `SANDBOX_SANDLOCK_TEMPLATE_DIR` |
+| `files.daemon_path` | `SANDBOX_SANDLOCK_DAEMON_PATH` |
+| `files.shared_dir` | `SANDBOX_SANDLOCK_SHARED_DIR` |
+| `files.readable_paths` (list) | `SANDBOX_SANDLOCK_READABLE_PATHS` |
+| `files.rewrite_command_home` | `SANDBOX_SANDLOCK_REWRITE_COMMAND_HOME` |
+| `network.deny_private` | `SANDBOX_SANDLOCK_NET_DENY_PRIVATE` |
+| `network.deny_loopback` | `SANDBOX_SANDLOCK_NET_DENY_LOOPBACK` |
+| `network.deny_exempt` (list) | `SANDBOX_SANDLOCK_NET_DENY_EXEMPT` |
+| `network.deny` (list) | `SANDBOX_SANDLOCK_NET_DENY` |
+| `network.allow_bind` (list) | `SANDBOX_SANDLOCK_NET_ALLOW_BIND` |
+| `daemon.exec_max_event_bytes` | `SANDBOX_EXEC_MAX_EVENT_BYTES` |
+| `daemon.exec_retain` | `SANDBOX_EXEC_RETAIN` |
+| `daemon.log_level` | `SANDBOX_DAEMON_LOG_LEVEL` |
+| `code.max_memory_mb` | `SANDBOX_RUNNER_CODE_MAX_MEMORY_MB` |
+| `code.cpu_percent` | `SANDBOX_RUNNER_CODE_CPU_PERCENT` |
+| `code.memory_overhead_mb` | `SANDBOX_SANDLOCK_CODE_MEMORY_OVERHEAD_MB` |
+| `code.daemon_path` | `SANDBOX_SANDLOCK_CODE_DAEMON_PATH` |
+| `code.runtime_dir` | `SANDBOX_SANDLOCK_CODE_RUNTIME_DIR` |
+| `code.daemon.max_task_timeout` | `CODE_DAEMON_MAX_TASK_TIMEOUT` |
+| `code.daemon.max_input_bytes` | `CODE_DAEMON_MAX_INPUT_BYTES` |
+| `code.daemon.max_output_bytes` | `CODE_DAEMON_MAX_OUTPUT_BYTES` |
+| `code.daemon.max_files` | `CODE_DAEMON_MAX_FILES` |
+| `code.daemon.runtime_log_writes` | `CODE_DAEMON_RUNTIME_LOG_WRITES` |
+| `code.daemon.log_level` | `CODE_DAEMON_LOG_LEVEL` |
+
+The file does not turn code sandboxes on or off: the image does that with `SANDBOX_API_CODE_SANDBOXES_ENABLED` and `SANDBOX_RUNNER_CODE_SANDBOXES_ENABLED`. The path of the file is absolute. The service does not start when a readable path of the sandboxes contains the directory of the file.
+
 ## Not supported
 
 | Feature | Behaviour |

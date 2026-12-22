@@ -770,3 +770,29 @@ echo "count=$(ls "$OWN" | wc -l)"`)
 		t.Error(err)
 	}
 }
+
+// TestWaitEndsTheProcessesThatHoldTheOutput covers processes that outlive the
+// first one and keep its output pipes open.
+func TestWaitEndsTheProcessesThatHoldTheOutput(t *testing.T) {
+	tools := sandlocktest.Require(t)
+	marker := sandlocktest.NewMarker("holder")
+	spec := baseSpec(tools, shortDirectory(t))
+	spec.Environment["MARKER"] = marker
+	sandbox := startSandbox(t, spec, "/bin/sh", "-c", `
+$PROBE hold "$MARKER-child" "$OWN/child" &
+setsid $PROBE hold "$MARKER-setsid" "$OWN/setsid" &
+`+sandlocktest.WaitForFiles("$OWN/child", "$OWN/setsid")+`
+echo started`)
+	sandbox.waitForOutput(t, "started")
+	began := time.Now()
+	output, exit := sandbox.wait(t)
+	if exit.Code != 0 {
+		t.Fatalf("the first process: code %d, signal %d, output %q", exit.Code, exit.Signal, output)
+	}
+	if elapsed := time.Since(began); elapsed > 3*time.Second {
+		t.Errorf("Wait took %s after the first process ended", elapsed)
+	}
+	if err := sandlocktest.WaitGone(marker, 10*time.Second); err != nil {
+		t.Error(err)
+	}
+}
