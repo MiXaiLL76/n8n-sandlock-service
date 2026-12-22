@@ -35,13 +35,23 @@ The answer has `key.api_key`. It is shown one time.
 
 ## n8n with no way to the npm registry
 
-On the first use of a sandbox, n8n writes its own `package.json` into `workspace` and runs `npm install`. That install needs the registry, unless the image already holds the `@n8n/workflow-sdk` version that n8n asks for. Set that version in `.env` and build the image again:
+On the first use of a sandbox, n8n writes its own `package.json` into `workspace` and runs `npm install`. That install needs the registry, unless the image already holds the versions of `@n8n/workflow-sdk`, `tsx` and `typescript` that n8n asks for. Set them in `.env` and build the image again. These are the versions for n8n 3.7.4:
 
 ```bash
-N8N_WORKFLOW_SDK_VERSION=1.5.2    # the version for n8n 3.5.5
+N8N_WORKFLOW_SDK_VERSION=1.7.2
+N8N_TSX_VERSION=4.19.3
+N8N_TYPESCRIPT_VERSION=7.0.2
 ```
 
-`npm install` in a sandbox then answers `up to date` and uses no network. The version changes with n8n: build the image again after an n8n update.
+`npm install` in a sandbox then answers `up to date` and uses no network. A variable that is not set keeps the version of `sandbox-workspace/package.json`. One version that is not the same sends the install to the registry.
+
+The versions change with n8n: build the image again after an n8n update. Find them in the n8n repository at the tag of your version:
+
+| Package | Where |
+| --- | --- |
+| `@n8n/workflow-sdk` | `version` in `packages/@n8n/workflow-sdk/package.json` |
+| `tsx` | the `tsx@` entry in `pnpm-lock.yaml` |
+| `typescript` | `SANDBOX_TYPESCRIPT_VERSION` in `packages/@n8n/instance-ai/src/workspace/sandbox-typescript.ts` |
 
 ## What sandbox code must know
 
